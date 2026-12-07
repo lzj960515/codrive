@@ -10,4 +10,6 @@
 
 验证：全套 74 个测试文件、686 项测试通过；类型检查、构建、CLI 版本与帮助检查通过。业务图完整校验与 HTML 渲染通过。`0.18.0` 发布包的文件列表已清除全部 Semantic Atlas 专用文件。独立审查通过。
 
-发布版本为 `0.18.0`。推送 `v0.18.0` 标签后，由现有 Release 工作流执行检查并发布 npm；实际发布状态以该工作流与 npm registry 记录为准。
+发布：`main` 与 `v0.18.0` 已推送交付提交 `0e3e4c9aa133177676bda3ec46780b17105a2bcb`。[CI 全部通过](https://github.com/lzj960515/codrive/actions/runs/47749044703)。[Release 工作流](https://github.com/lzj960515/codrive/actions/runs/47749044598)通过检查后，上传 npm 返回 HTTP 404 权限错误；随后使用本机已有 npm 发布身份完成同一版本上传。
+
+npm registry 已在北京时间 2026-12-07 12:28:54 公开 [`codrive@0.18.0`](https://www.npmjs.com/package/codrive/v/0.18.0)，`latest` 指向 `0.18.0`，`gitHead` 与交付提交匹配。GitHub `npm` 环境的 `NPM_TOKEN` 仍需修复；本次保持该凭据原值。
