@@ -410,13 +410,7 @@ export function createHttpServer(
       return reply.code(202).send(update);
     }
     if (command.type === "system.update_settings") {
-      const { semanticAtlasAutomaticMaintenance, ...runtimeSettings } = command.payload;
-      return dependencies.settingsService.update({
-        ...runtimeSettings,
-        ...(semanticAtlasAutomaticMaintenance === undefined
-          ? {}
-          : { semanticAtlasAutomaticMaintenance }),
-      });
+      return dependencies.settingsService.update(command.payload);
     }
     if (command.type === "project.update_settings") {
       return dependencies.settingsService.updateProject(

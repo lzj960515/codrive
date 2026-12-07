@@ -193,7 +193,6 @@ export const commandSchema = z.discriminatedUnion("type", [
     payload: z.object({
       maxConcurrentTasks: z.number().int().positive(),
       models: modelRoutingSettingsSchema,
-      semanticAtlasAutomaticMaintenance: z.boolean().optional(),
     }),
   }),
   z.object({

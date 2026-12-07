@@ -330,41 +330,6 @@ describe("WorkflowEngine", () => {
     expect((await store.getProject(created.project.id))!.project.modelConfig).toEqual(models);
   });
 
-  it("creates and reuses Semantic Atlas maintenance by repository", async () => {
-    const created = await registerProject(1);
-
-    const maintenance = await workflow.ensureSemanticAtlasMaintenanceTask(
-      created.project.id,
-      "/workspace/game/apps/api",
-    );
-    const replay = await workflow.ensureSemanticAtlasMaintenanceTask(
-      created.project.id,
-      "/workspace/game/apps/api",
-    );
-    const otherRepository = await workflow.ensureSemanticAtlasMaintenanceTask(
-      created.project.id,
-      "/workspace/game/apps/web",
-    );
-    const snapshot = (await store.getProject(created.project.id))!;
-
-    expect(replay.id).toBe(maintenance.id);
-    expect(otherRepository.id).not.toBe(maintenance.id);
-    expect(snapshot.tasks.filter(({ origin }) =>
-      origin?.kind === "semantic_atlas_maintenance"
-    )).toHaveLength(2);
-    expect(maintenance).toMatchObject({
-      status: "backlog",
-      origin: {
-        kind: "semantic_atlas_maintenance",
-        repositoryPath: "/workspace/game/apps/api",
-      },
-    });
-    expect(snapshot.project.planning).toMatchObject({
-      revision: 3,
-      changeReason: "system_work_added",
-    });
-  });
-
   it("persists the Work repository on its later Integration activity", async () => {
     const resolvedWorkspaces: string[] = [];
     workflow = new WorkflowEngine(
@@ -429,7 +394,7 @@ describe("WorkflowEngine", () => {
     ).toMatchObject({ repositoryPath: "/workspace/game/apps/api" });
   });
 
-  it("rejects maintenance work reported from a different repository", async () => {
+  it("keeps historical task repository bindings when reporting work", async () => {
     workflow = new WorkflowEngine(
       store,
       taskDispatcher,
@@ -445,21 +410,26 @@ describe("WorkflowEngine", () => {
       projectExecutor,
     );
     const created = await registerProject(1);
-    const maintenance = await workflow.ensureSemanticAtlasMaintenanceTask(
-      created.project.id,
-      "/workspace/game/apps/api",
-    );
+    const [maintenanceTask] = await store.addTasks(created.project.id, [{
+      title: "Historical maintenance",
+      description: "Existing repository-bound task",
+      acceptanceCriteria: [],
+      origin: {
+        kind: "semantic_atlas_maintenance",
+        repositoryPath: "/workspace/game/apps/api",
+      },
+    }]);
     await finishProjectExecution({
       projectId: created.project.id,
       outcome: "selected",
       summary: "Start maintenance",
-      taskIds: [maintenance.id],
+      taskIds: [maintenanceTask!.id],
     });
-    const execution = (await store.findTask(maintenance.id))!.task
+    const execution = (await store.findTask(maintenanceTask!.id))!.task
       .currentExecution!;
 
     await expect(workflow.submitReport({
-      taskId: maintenance.id,
+      taskId: maintenanceTask!.id,
       attemptId: execution.attemptId,
       reportOpportunityId: requiredReportOpportunity(execution),
       outcome: "completed",
@@ -469,7 +439,7 @@ describe("WorkflowEngine", () => {
     })).rejects.toThrow(/cannot report work from/);
 
     expect(
-      await store.listTaskActivities(created.project.id, maintenance.id),
+      await store.listTaskActivities(created.project.id, maintenanceTask!.id),
     ).toEqual([]);
   });
 

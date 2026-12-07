@@ -133,16 +133,10 @@ function request(currentTask: Task, activity = {}) {
 
 function createDispatcher(
   gateway: CodexGateway,
-  semanticAtlas = false,
   codeReviewSkillAvailable = false,
 ) {
   return new CodexTaskDispatcher(
     gateway,
-    {
-      read: async () => semanticAtlas
-        ? { semanticAtlas: { automaticMaintenance: true } }
-        : {},
-    },
     { codeReviewSkillAvailable },
   );
 }
@@ -150,7 +144,7 @@ function createDispatcher(
 describe("CodexTaskDispatcher", () => {
   it("sends the exact user answer with stage guidance to the bound conversation", async () => {
     const gateway = new RecordingGateway();
-    const dispatcher = createDispatcher(gateway, false, true);
+    const dispatcher = createDispatcher(gateway, true);
     const current = task();
     current.currentExecution!.action = "review";
     current.currentExecution!.modelRouting.reasoningEffort = "ultra";
@@ -175,9 +169,9 @@ describe("CodexTaskDispatcher", () => {
       .toEqual(Array.from({ length: 3 }, () => ["gpt-5.6-sol", "ultra"]));
   });
 
-  it("loads Semantic Atlas for an ordinary task when automatic maintenance is enabled", async () => {
+  it("starts ordinary task work with its stage guidance", async () => {
     const gateway = new RecordingGateway();
-    const dispatcher = createDispatcher(gateway, true);
+    const dispatcher = createDispatcher(gateway);
     const currentRequest = request(task());
 
     const conversation = await dispatcher.attachConversation(currentRequest);
@@ -197,7 +191,7 @@ describe("CodexTaskDispatcher", () => {
         args: [
           "thread_1",
           "/workspace/game",
-          "请使用 $codrive-task 处理任务 task_1 的当前阶段，并加载 $semantic-atlas；由该 Skill 根据任务内容决定是否执行业务理解与记录。",
+          "请使用 $codrive-task 处理任务 task_1 的当前阶段。",
           "gpt-5.6-sol",
         ],
       },
@@ -206,7 +200,7 @@ describe("CodexTaskDispatcher", () => {
 
   it("labels review conversations and loads the available code-review Skill", async () => {
     const gateway = new RecordingGateway();
-    const dispatcher = createDispatcher(gateway, true, true);
+    const dispatcher = createDispatcher(gateway, true);
     const reviewing = task({
       status: "reviewing",
       requestedAction: "review",
@@ -240,7 +234,7 @@ describe("CodexTaskDispatcher", () => {
         args: [
           "thread_1",
           project.repositoryPath,
-          "请使用 $codrive-task 处理任务 task_1 的当前阶段，并加载 $code-review 执行独立审查；同时加载 $semantic-atlas，由该 Skill 根据任务内容决定是否执行业务理解与记录。",
+          "请使用 $codrive-task 处理任务 task_1 的当前阶段，并加载 $code-review 执行独立审查。",
           "gpt-5.6-sol",
         ],
       },
@@ -489,7 +483,7 @@ describe("CodexTaskDispatcher", () => {
     ]);
   });
 
-  it("keeps the ordinary task prompt when Semantic Atlas is disabled", async () => {
+  it("keeps stage guidance for review and follow-up work", async () => {
     const gateway = new RecordingGateway();
     const dispatcher = createDispatcher(gateway);
     const reviewing = task({
@@ -541,7 +535,7 @@ describe("CodexTaskDispatcher", () => {
     ]);
   });
 
-  it("keeps dedicated maintenance tasks on their specialized Skill", async () => {
+  it("uses ordinary task guidance for historical maintenance tasks", async () => {
     const gateway = new RecordingGateway();
     const dispatcher = createDispatcher(gateway, true);
     const maintenance = task({
@@ -554,13 +548,13 @@ describe("CodexTaskDispatcher", () => {
     await dispatcher.startTurn(request(maintenance), "maintenance_thread");
 
     expect(gateway.calls[0]?.args[2]).toBe(
-      "请使用 $codrive-task 处理任务 task_1 的当前阶段，并加载 $semantic-atlas-maintenance 处理该维护任务。",
+      "请使用 $codrive-task 处理任务 task_1 的当前阶段。",
     );
   });
 
-  it("combines code-review with specialized Semantic Atlas maintenance reviews", async () => {
+  it("uses ordinary review guidance for historical maintenance tasks", async () => {
     const gateway = new RecordingGateway();
-    const dispatcher = createDispatcher(gateway, true, true);
+    const dispatcher = createDispatcher(gateway, true);
     const maintenanceReview = task({
       status: "reviewing",
       requestedAction: "review",
@@ -589,7 +583,7 @@ describe("CodexTaskDispatcher", () => {
         args: [
           "maintenance_review_thread",
           project.repositoryPath,
-          "请使用 $codrive-task 处理任务 task_1 的当前阶段，并加载 $code-review 执行独立审查；同时加载 $semantic-atlas-maintenance 处理该维护任务。",
+          "请使用 $codrive-task 处理任务 task_1 的当前阶段，并加载 $code-review 执行独立审查。",
           "gpt-5.6-sol",
         ],
       },
@@ -598,7 +592,7 @@ describe("CodexTaskDispatcher", () => {
 
   it("uses the saved AI checkpoint and stable task identity for a scheduled resume", async () => {
     const gateway = new RecordingGateway();
-    const dispatcher = createDispatcher(gateway, true, true);
+    const dispatcher = createDispatcher(gateway, true);
     const reviewing = task({
       status: "reviewing",
       requestedAction: "review",
@@ -633,7 +627,6 @@ describe("CodexTaskDispatcher", () => {
     const prompt = String(gateway.calls[0]!.args[2]);
     expect(prompt).toContain("$codrive-task");
     expect(prompt).toContain("$code-review");
-    expect(prompt).toContain("$semantic-atlas");
     expect(prompt).toContain(
       "Inspect build 42, retain the current worktree, and continue the review.",
     );

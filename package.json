@@ -1,6 +1,6 @@
 {
   "name": "codrive",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "A local Codex co-driving service for autonomous product development.",
   "keywords": [
     "codex",
@@ -30,7 +30,6 @@
     "hooks",
     "docs/architecture/product-facts.md",
     "docs/architecture/realtime-sync.md",
-    "docs/architecture/semantic-atlas-maintenance.md",
     "README.md",
     "README.zh-CN.md",
     "docs/architecture/milestones.md",

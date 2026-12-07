@@ -1511,85 +1511,6 @@ export class WorkflowEngine {
       !registeredRequests.has(`${input.source.kind}:${input.source.requestId}`));
   }
 
-  ensureSemanticAtlasMaintenanceTask(
-    projectId: string,
-    repositoryPath: string,
-  ): Promise<Task> {
-    return this.enqueue(async () => {
-      const snapshot = await this.requireSnapshot(projectId);
-      const targetRepositoryPath = resolve(repositoryPath);
-      const openTask = snapshot.tasks.find(
-        (task) =>
-          task.origin?.kind === "semantic_atlas_maintenance" &&
-          resolve(
-            task.origin.repositoryPath ?? snapshot.project.repositoryPath,
-          ) === targetRepositoryPath &&
-          !["done", "cancelled"].includes(task.status),
-      );
-      if (openTask) return openTask;
-      if (snapshot.project.status === "cancelled") {
-        throw new WorkflowConflictError(
-          `Cancelled project ${projectId} cannot accept Semantic Atlas maintenance`,
-        );
-      }
-
-      const createdTasks = await this.store.addTasks(projectId, [
-        {
-          title: "维护业务地图",
-          description:
-            `使用 $semantic-atlas-maintenance 处理目标仓库 ${targetRepositoryPath} 的可行动候选。` +
-            "工作阶段选择一个业务域并准备地图改动或证据结论，独立审查后在合入阶段记录维护结果。",
-          acceptanceCriteria: [
-            "只在目标仓库中选择一个业务域并核实当前证据。",
-            "地图改动至多涉及一个 owning YAML，并通过完整验证与独立审查。",
-            "合入阶段收到 Semantic Atlas recorded 或 idempotent 回执后才能完成。",
-          ],
-          origin: {
-            kind: "semantic_atlas_maintenance" as const,
-            repositoryPath: targetRepositoryPath,
-          },
-        },
-      ]);
-      const createdTask = createdTasks[0]!;
-      const currentProject = hasActiveProjectExecution(snapshot.project)
-        ? await this.requirePlanningCoordinator().cancel(snapshot.project)
-        : snapshot.project;
-      const changedAt = this.now();
-      const project: Project = {
-        ...currentProject,
-        status: "active",
-        requestedAction: null,
-        planning: advancePlanning(
-          currentProject.planning,
-          "system_work_added",
-          changedAt,
-          this.maxConcurrentTasks,
-        ),
-        updatedAt: changedAt,
-      };
-      await this.store.saveProject(project);
-      await this.recordSupersededSelection(
-        snapshot.project,
-        project,
-        "system_work_added",
-      );
-      await this.recordEvent({
-        type: "project.system_work_added",
-        projectId,
-        taskId: createdTask.id,
-        before: projectLifecycleState(snapshot.project),
-        after: projectLifecycleState(project),
-        data: { source: "semantic_atlas" },
-      });
-      await this.recordPlanningRevision(
-        project,
-        snapshot.project.planning.revision,
-      );
-      await this.reconcileInternal();
-      return createdTask;
-    });
-  }
-
   updateProductDocument(
     projectId: string,
     change: ProductDocumentChange,
@@ -3587,14 +3508,13 @@ export class WorkflowEngine {
         await this.repositoryPaths.resolveWorkspaceRepository(
           report.workspacePath,
         );
-      const maintenanceRepository = task.origin?.repositoryPath;
+      const originalRepository = task.origin?.repositoryPath;
       if (
-        task.origin?.kind === "semantic_atlas_maintenance" &&
-        maintenanceRepository &&
-        resolve(repositoryPath) !== resolve(maintenanceRepository)
+        originalRepository &&
+        resolve(repositoryPath) !== resolve(originalRepository)
       ) {
         throw new InvalidTaskReportError(
-          `Semantic Atlas maintenance for ${maintenanceRepository} cannot report work from ${repositoryPath}`,
+          `Task ${task.id} is bound to ${originalRepository} and cannot report work from ${repositoryPath}`,
         );
       }
       return repositoryPath;

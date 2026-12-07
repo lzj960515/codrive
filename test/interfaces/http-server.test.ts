@@ -123,10 +123,6 @@ describe("HTTP API", () => {
           supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }],
         },
       ],
-    }, {
-      readInstallation: async () => ({ installed: true }),
-    }, {
-      settingsChanged: async () => undefined,
     });
     errors = [];
     upgradeLaunches = [];
@@ -1034,7 +1030,6 @@ describe("HTTP API", () => {
           primaryReasoningEffort: "high",
           fallbackReasoningEffort: "ultra",
         },
-        semanticAtlasAutomaticMaintenance: true,
       },
     });
     const page = await server.inject({ method: "GET", url: "/settings" });
@@ -1046,7 +1041,6 @@ describe("HTTP API", () => {
         { id: "gpt-5.6-sol" },
         { id: "gpt-5.6-terra" },
       ],
-      semanticAtlas: { installed: true, automaticMaintenance: false },
     });
     expect(updated.statusCode).toBe(200);
     expect(updated.json()).toMatchObject({
@@ -1059,20 +1053,16 @@ describe("HTTP API", () => {
           fallbackReasoningEffort: "ultra",
         },
       },
-      semanticAtlas: { installed: true, automaticMaintenance: true },
     });
     expect(page.statusCode).toBe(200);
     expect(page.body).toContain("运行设置");
     expect(page.body).toContain("每个项目的并发任务数");
     expect(page.body).toContain("默认模型");
     expect(page.body).toContain("备用模型");
-    expect(page.body).toContain("Semantic Atlas");
-    expect(page.body).toContain("已安装");
-    expect(page.body).toContain("未安装");
-    expect(page.body).toContain("semanticAtlasAutomaticMaintenance");
-    expect(page.body).toContain(
-      "const semanticAtlasSettings = semanticAtlas.installed",
-    );
+    expect(current.json()).not.toHaveProperty("semanticAtlas");
+    expect(updated.json()).not.toHaveProperty("semanticAtlas");
+    expect(page.body).not.toContain("Semantic Atlas");
+    expect(page.body).not.toContain("semanticAtlasAutomaticMaintenance");
     const clientScript = page.body.match(/<script>([\s\S]+)<\/script>/)?.[1];
     expect(clientScript).toBeDefined();
     expect(() => new Function(clientScript!)).not.toThrow();

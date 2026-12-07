@@ -91,6 +91,6 @@ pnpm build
 pnpm dev
 ```
 
-Read more: [Milestones and planning](./docs/architecture/milestones.md) · [Product facts](./docs/architecture/product-facts.md) · [Board synchronization](./docs/architecture/realtime-sync.md) · [Semantic Atlas integration](./docs/architecture/semantic-atlas-maintenance.md).
+Read more: [Milestones and planning](./docs/architecture/milestones.md) · [Product facts](./docs/architecture/product-facts.md) · [Board synchronization](./docs/architecture/realtime-sync.md).
 
 [MIT License](./LICENSE)

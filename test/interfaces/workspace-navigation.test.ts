@@ -69,7 +69,6 @@ function client(search: string, snapshot = archived, pathname = "/") {
     "/api/system/settings": {
       settings: { maxConcurrentTasks: 2, models: { primary: "primary", fallback: "fallback" } },
       availableModels: [],
-      semanticAtlas: { installed: true, automaticMaintenance: false },
     },
     "/api/board": [],
     "/api/board/archived": { projects: [snapshot] },

@@ -16,6 +16,7 @@ export interface CodriveConfig {
   stateDirectory: string;
   codexExecutable?: string;
   slack?: SlackConfig;
+  /** 保留历史配置的读取契约；运行时已停用该集成。 */
   semanticAtlas?: {
     automaticMaintenance: boolean;
     enabledAt?: string;

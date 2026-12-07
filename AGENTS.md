@@ -10,11 +10,6 @@ Codrive is a local, single-user orchestration service that connects filesystem-b
 - `model-routing.ts` 负责识别可重试的回合错误、保存重试状态、计算退避时间，并处理模型容量不足时的备用模型路由。
 - `PackageVersionCheckScheduler` owns startup compensation, the persisted hourly npm check cadence, and live board status events; `PackageVersionService` owns npm access, validation, caching, and in-flight deduplication.
 - `SystemSettingsService` owns validated runtime concurrency plus global and project model configuration changes.
-- `SemanticAtlasMaintenanceCoordinator` consumes a persisted Integration only
-  after its source task reaches `done`, asks Semantic Atlas only whether the
-  repository recorded by that Work delivery requires maintenance, and ensures
-  one open ordinary maintenance task per repository. Semantic Atlas owns all
-  candidate, business-domain, and completion interpretation.
 - `src/infrastructure` owns filesystem persistence, App Server transport, and managed Skill/Hook installation.
 - `src/interfaces` owns the HTTP API, authenticated Socket.IO board transport, CLI, and local board.
 - `skills` contains the product's installable Codex Skills.
@@ -43,17 +38,7 @@ Scheduled blockers are persisted task-execution waits. They keep the action, att
 
 The HTTP surface has five read boundaries: board projection, product detail, project model settings, runtime settings and integrations, and Skill context. The board projection separates the default unarchived list, the explicit archived collection with its count, and a project-scoped snapshot for later refreshes. Writes use the unified `/api/commands` endpoint. State transitions and persisted project configuration belong to `WorkflowEngine`; validated runtime, integration, and project model inputs belong to `SystemSettingsService`, not route handlers.
 
-Semantic Atlas automatic maintenance is a global opt-in. Settings expose only
-installed or uninstalled plus the toggle; Codrive does not install, upgrade, or
-diagnose that product. When enabled, ordinary task turns explicitly load
-`$semantic-atlas`; that Skill alone decides whether the task changes business
-behavior and whether to query or record anything. Code-backed Work reports are
-resolved from their worktree to one persistent Git repository before the
-worktree can be removed. Generated maintenance work uses the ordinary task
-lifecycle and stays bound to that repository. Its own Integration completion
-follows the same event path and asks Semantic Atlas whether another maintenance
-task is required. See
-[Semantic Atlas automatic maintenance](./docs/architecture/semantic-atlas-maintenance.md).
+任务提示词只负责进入 `$codrive-task` 与独立审查；AI 读取仓库规则与当前阶段后，自主选择业务理解和业务图维护所需的 Skill。历史自动维护配置、任务来源与队列文件保留在磁盘，服务已移除专用安装检测、配置入口、CLI 调用和自动任务创建。已有任务沿普通生命周期继续处理，保留原仓库绑定与历史记录。
 
 Socket.IO carries scoped invalidation signals, while HTTP remains authoritative for data. `BoardRealtimeGateway` authenticates the handshake, derives `project:<id>`, `task:<id>`, and `system` rooms from validated watch requests, and maps Store or system events to `project:changed`, `task:changed`, and `system:changed`. Archive and restore additionally emit `projects:changed` to authenticated connections so browsers reread only the default and archived project collections. Browser reconnects restore only the current watches and reread only those HTTP scopes.
 

@@ -5,7 +5,6 @@
 - [里程碑与持续规划](architecture/milestones.md)：任务选择、阶段验收和会话生命周期。
 - [产品事实生命周期](architecture/product-facts.md)：`PROJECT.md`、任务文档与已接受版本。
 - [看板实时同步](architecture/realtime-sync.md)：HTTP 数据与 Socket.IO 通知的职责。
-- [Semantic Atlas 自动维护](architecture/semantic-atlas-maintenance.md)：可选业务地图维护。
 - [Slack 接入与 Mac 运行](operations/slack.md)：应用权限、私有配置、频道绑定、原生定时提示词和实机检查。
 - [Mac mini 安装与验收](operations/mac-mini-install.md)：可直接交给另一台 Mac 上的 AI 执行，从 npm 安装、Token 设置到启动与验收。
 

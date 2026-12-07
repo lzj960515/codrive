@@ -338,6 +338,7 @@ export interface Task extends WorkCommunication {
   updatedAt: string;
 }
 
+/** 历史自动维护任务的来源与仓库绑定；新任务由普通工作流登记。 */
 export interface TaskOrigin {
   kind: "semantic_atlas_maintenance";
   repositoryPath?: string;

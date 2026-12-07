@@ -8,7 +8,6 @@ import { InstanceLock } from "../src/infrastructure/instance-lock.js";
 import { CodriveServer } from "../src/codrive-server.js";
 import { PackageVersionCheckScheduler } from "../src/application/package-version-check-scheduler.js";
 import { RecoveryManager } from "../src/application/recovery-manager.js";
-import { SemanticAtlasMaintenanceCoordinator } from "../src/application/semantic-atlas-maintenance-coordinator.js";
 import { CodexAppServerClient } from "../src/infrastructure/codex-app-server-client.js";
 import { ManagedResourceInstaller } from "../src/infrastructure/managed-resource-installer.js";
 
@@ -130,14 +129,6 @@ describe("CodriveServer startup readiness", () => {
     vi.spyOn(CodexAppServerClient.prototype, "stop").mockResolvedValue();
     vi.spyOn(RecoveryManager.prototype, "start").mockResolvedValue();
     vi.spyOn(RecoveryManager.prototype, "stop").mockImplementation(() => undefined);
-    vi.spyOn(
-      SemanticAtlasMaintenanceCoordinator.prototype,
-      "start",
-    ).mockResolvedValue();
-    vi.spyOn(
-      SemanticAtlasMaintenanceCoordinator.prototype,
-      "stop",
-    ).mockResolvedValue();
     vi.spyOn(PackageVersionCheckScheduler.prototype, "start").mockResolvedValue();
 
     const server = new CodriveServer(stateDirectory);

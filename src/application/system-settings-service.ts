@@ -1,6 +1,5 @@
 import { WorkflowConflictError } from "../domain/errors.js";
 import type { ModelRoutingSettings } from "../domain/types.js";
-import type { SemanticAtlasClient } from "../domain/semantic-atlas.js";
 import type { SlackConfigureInput, SlackProjectBinding } from "../domain/slack.js";
 import type { ConfigStore } from "../infrastructure/config-store.js";
 import type { CodexModelOption } from "./codex-gateway.js";
@@ -9,7 +8,6 @@ import type { WorkflowEngine } from "./workflow-engine.js";
 export interface RuntimeSettingsInput {
   maxConcurrentTasks: number;
   models: ModelRoutingSettings;
-  semanticAtlasAutomaticMaintenance?: boolean;
 }
 
 export interface ProjectModelSettingsInput {
@@ -20,29 +18,17 @@ export interface ModelCatalog {
   listModels(): Promise<CodexModelOption[]>;
 }
 
-export interface SemanticAtlasSettingsCoordinator {
-  settingsChanged(): Promise<void>;
-}
-
 export class SystemSettingsService {
   constructor(
     private readonly configStore: ConfigStore,
     private readonly workflow: WorkflowEngine,
     private readonly modelCatalog: ModelCatalog,
-    private readonly semanticAtlas: Pick<SemanticAtlasClient, "readInstallation"> = {
-      readInstallation: async () => ({ installed: false }),
-    },
-    private readonly maintenance: SemanticAtlasSettingsCoordinator = {
-      settingsChanged: async () => undefined,
-    },
-    private readonly now: () => string = () => new Date().toISOString(),
   ) {}
 
   async read() {
-    const [config, availableModels, installation] = await Promise.all([
+    const [config, availableModels] = await Promise.all([
       this.configStore.read(),
       this.modelCatalog.listModels(),
-      this.semanticAtlas.readInstallation(),
     ]);
     return {
       settings: {
@@ -50,56 +36,24 @@ export class SystemSettingsService {
         models: config.models,
       },
       availableModels,
-      semanticAtlas: {
-        installed: installation.installed,
-        automaticMaintenance: config.semanticAtlas?.automaticMaintenance ?? false,
-      },
     };
   }
 
   async update(input: RuntimeSettingsInput) {
-    const [availableModels, installation] = await Promise.all([
-      this.modelCatalog.listModels(),
-      this.semanticAtlas.readInstallation(),
-    ]);
+    const availableModels = await this.modelCatalog.listModels();
     validateSettings(input, availableModels);
-    const requestedAutomaticMaintenance = input.semanticAtlasAutomaticMaintenance;
-    if (requestedAutomaticMaintenance === true && !installation.installed) {
-      throw new WorkflowConflictError(
-        "Semantic Atlas must be installed before automatic maintenance can be enabled",
-      );
-    }
-    const updated = await this.configStore.update((current) => {
-      const automaticMaintenance = requestedAutomaticMaintenance
-        ?? current.semanticAtlas?.automaticMaintenance
-        ?? false;
-      const wasEnabled = current.semanticAtlas?.automaticMaintenance ?? false;
-      return {
-        ...current,
-        maxConcurrentTasks: input.maxConcurrentTasks,
-        models: input.models,
-        semanticAtlas: {
-          automaticMaintenance,
-          ...(!wasEnabled && automaticMaintenance
-            ? { enabledAt: this.now() }
-            : current.semanticAtlas?.enabledAt
-            ? { enabledAt: current.semanticAtlas.enabledAt }
-            : {}),
-        },
-      };
-    });
+    await this.configStore.update((current) => ({
+      ...current,
+      maxConcurrentTasks: input.maxConcurrentTasks,
+      models: input.models,
+    }));
     await this.workflow.updateRuntimeSettings(input);
-    await this.maintenance.settingsChanged();
     return {
       settings: {
         maxConcurrentTasks: input.maxConcurrentTasks,
         models: input.models,
       },
       availableModels,
-      semanticAtlas: {
-        installed: installation.installed,
-        automaticMaintenance: updated.semanticAtlas!.automaticMaintenance,
-      },
     };
   }
 

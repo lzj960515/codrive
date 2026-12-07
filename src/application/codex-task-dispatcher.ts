@@ -7,12 +7,6 @@ import type {
   TurnDispatchResult,
 } from "./task-dispatcher.js";
 
-interface TaskDispatchConfigReader {
-  read(): Promise<{
-    semanticAtlas?: { automaticMaintenance: boolean };
-  }>;
-}
-
 export interface TaskDispatchSkillAvailability {
   readonly codeReviewSkillAvailable: boolean;
 }
@@ -20,7 +14,6 @@ export interface TaskDispatchSkillAvailability {
 export class CodexTaskDispatcher implements TaskDispatcher {
   constructor(
     private readonly codex: CodexGateway,
-    private readonly config: TaskDispatchConfigReader,
     private readonly skillAvailability: TaskDispatchSkillAvailability,
   ) {}
 
@@ -59,7 +52,7 @@ export class CodexTaskDispatcher implements TaskDispatcher {
     return this.startWhenConversationIsIdle(
       threadId,
       conversationDirectory(request),
-      await this.taskPrompt(request),
+      this.taskPrompt(request),
       request.task.currentExecution!.modelRouting.model,
       request.task.currentExecution!.modelRouting.reasoningEffort,
     );
@@ -83,7 +76,7 @@ export class CodexTaskDispatcher implements TaskDispatcher {
     threadId: string,
     resumePrompt: string,
   ): Promise<TurnDispatchResult> {
-    const taskPrompt = await this.taskPrompt(request, true);
+    const taskPrompt = this.taskPrompt(request, true);
     const prompt =
       `任务 ${request.task.id} 的计划等待已经结束。` +
       `${taskPrompt}\n\n` +
@@ -105,7 +98,7 @@ export class CodexTaskDispatcher implements TaskDispatcher {
     return this.startWhenConversationIsIdle(
       threadId,
       conversationDirectory(request),
-      `${await this.taskPrompt(request)}。用户对当前问题的回复：\n\n${message}`,
+      `${this.taskPrompt(request)}。用户对当前问题的回复：\n\n${message}`,
       request.task.currentExecution!.modelRouting.model,
       request.task.currentExecution!.modelRouting.reasoningEffort,
     );
@@ -118,34 +111,19 @@ export class CodexTaskDispatcher implements TaskDispatcher {
     }
   }
 
-  private async taskPrompt(
+  private taskPrompt(
     request: DispatchRequest,
     scheduledResume = false,
-  ): Promise<string> {
+  ): string {
     const instruction = scheduledResume
       ? `请使用 $codrive-task 重新读取任务 ${request.task.id} 的当前上下文并继续原阶段`
       : `请使用 $codrive-task 处理任务 ${request.task.id} 的当前阶段`;
     const codeReviewAvailable =
       isReviewConversation(request) &&
       this.skillAvailability.codeReviewSkillAvailable;
-    if (request.task.origin?.kind === "semantic_atlas_maintenance") {
-      return codeReviewAvailable
-        ? `${instruction}，并加载 $code-review 执行独立审查；` +
-            "同时加载 $semantic-atlas-maintenance 处理该维护任务。"
-        : `${instruction}，并加载 $semantic-atlas-maintenance 处理该维护任务。`;
-    }
-
-    const config = await this.config.read();
-    if (!(config.semanticAtlas?.automaticMaintenance ?? false)) {
-      return codeReviewAvailable
-        ? `${instruction}，并加载 $code-review 执行独立审查。`
-        : `${instruction}。`;
-    }
     return codeReviewAvailable
-      ? `${instruction}，并加载 $code-review 执行独立审查；` +
-          "同时加载 $semantic-atlas，由该 Skill 根据任务内容决定是否执行业务理解与记录。"
-      : `${instruction}，并加载 $semantic-atlas；` +
-          "由该 Skill 根据任务内容决定是否执行业务理解与记录。";
+      ? `${instruction}，并加载 $code-review 执行独立审查。`
+      : `${instruction}。`;
   }
 
   private async startWhenConversationIsIdle(
