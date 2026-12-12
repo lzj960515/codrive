@@ -1,6 +1,6 @@
 {
   "name": "codrive",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "A local Codex co-driving service for autonomous product development.",
   "keywords": [
     "codex",
@@ -51,7 +51,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@openai/codex": "0.156.1",
+    "@openai/codex": "0.177.3",
     "@slack/bolt": "5.1.0",
     "@slack/types": "3.3.0",
     "@slack/web-api": "8.3.0",

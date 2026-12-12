@@ -9,7 +9,10 @@ export function createModelRoutingForm(
   const routes = ["primary", "fallback"] as const;
 
   function modelOptions(selected: string) {
-    return availableModels
+    const unavailable = availableModels.some((model) => model.id === selected)
+      ? ""
+      : `<option value="${escapeHtml(selected)}" selected>${escapeHtml(selected)}（当前不可用）</option>`;
+    return unavailable + availableModels
       .map((model) => {
         const selection = model.id === selected ? "selected" : "";
         return `<option value="${escapeHtml(model.id)}" ${selection}>${escapeHtml(model.displayName)}</option>`;
@@ -63,6 +66,16 @@ export function createModelRoutingForm(
       modelSelect.onchange = () => updateReasoningOptions(modelSelect, effortSelect);
     }
     return {
+      refreshModels(models: CodexModelOption[]) {
+        availableModels = models;
+        for (const route of routes) {
+          const modelSelect = select(form, route);
+          const selected = modelSelect.value;
+          modelSelect.innerHTML = modelOptions(selected);
+          modelSelect.value = selected;
+          updateReasoningOptions(modelSelect, select(form, `${route}ReasoningEffort`));
+        }
+      },
       setDisabled(disabled: boolean) {
         for (const route of routes) {
           select(form, route).disabled = disabled;

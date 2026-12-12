@@ -82,6 +82,7 @@ export function renderBoardClient(accessToken: string): string {
     let taskDetail = null;
     let currentActivity = null;
     let systemSettings = null;
+    let settingsModelBinding = null;
     let slackSettings = null;
     let projectSettings = null;
     let updateActionError = null;
@@ -626,6 +627,7 @@ export function renderBoardClient(accessToken: string): string {
       await refreshProjectLists();
       const requests = [refreshSystem()];
       if (route.type === "settings" && slackSettings) requests.push(refreshSlackConnectionStatus());
+      if (route.type === "settings" && systemSettings) requests.push(refreshAvailableModels());
       if (route.type !== "settings" && selectedProjectId) {
         requests.push(refreshSelectedProject());
       }
@@ -1005,12 +1007,13 @@ export function renderBoardClient(accessToken: string): string {
             '<label class="setting-field"><span><b>默认模型推理强度</b><small>按模型支持的强度选择；保留默认时由模型决定。</small></span><select name="primaryReasoningEffort">'+modelForm.reasoningOptions(settings.models.primary, settings.models.primaryReasoningEffort)+'</select></label>'+
             '<label class="setting-field"><span><b>备用模型</b><small>默认模型容量重试三次后切换到这里；冷却后会在下一次自然 turn 探测默认模型。</small></span><select name="fallback">'+modelForm.modelOptions(settings.models.fallback)+'</select></label>'+
             '<label class="setting-field"><span><b>备用模型推理强度</b><small>按模型支持的强度选择；保留默认时由模型决定。</small></span><select name="fallbackReasoningEffort">'+modelForm.reasoningOptions(settings.models.fallback, settings.models.fallbackReasoningEffort)+'</select></label>'+
-            '<div class="settings-actions"><button class="primary-button" type="submit">保存并应用</button><span id="settings-status" role="status"></span></div>'+
+            '<div class="settings-actions"><button class="primary-button" type="submit">保存并应用</button><button id="models-refresh" class="action-button" type="button">刷新模型列表</button><span id="models-status" role="status" aria-live="polite"></span><span id="settings-status" role="status"></span></div>'+
           '</form>'+
         '</div>';
       renderSlackSettings();
       const settingsForm = document.getElementById("settings-form");
-      modelForm.bind(settingsForm);
+      settingsModelBinding = modelForm.bind(settingsForm);
+      document.getElementById("models-refresh").onclick = refreshAvailableModels;
       settingsForm.onsubmit = async event => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
@@ -1028,6 +1031,24 @@ export function renderBoardClient(accessToken: string): string {
           status.textContent = error.message;
         }
       };
+    }
+
+    async function refreshAvailableModels() {
+      const button = document.getElementById("models-refresh");
+      if (!button || button.disabled) return;
+      button.disabled = true;
+      const status = document.getElementById("models-status");
+      status.textContent = "正在读取 Codex 模型列表...";
+      try {
+        const latest = await api("/api/system/settings");
+        systemSettings.availableModels = latest.availableModels;
+        settingsModelBinding.refreshModels(latest.availableModels);
+        status.textContent = "已刷新，共 "+latest.availableModels.length+" 个模型。";
+      } catch (error) {
+        status.textContent = "刷新失败："+error.message;
+      } finally {
+        button.disabled = false;
+      }
     }
 
     function renderSlackSettings() {

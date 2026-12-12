@@ -73,4 +73,23 @@ describe("model routing form", () => {
     expect(Object.values(fields).every((field) => !field.disabled)).toBe(true);
     expect(fields.primaryReasoningEffort.value).toBe("ultra");
   });
+
+  it("refreshes the catalog without losing unsaved model selections", () => {
+    const { fields, modelForm, form, binding } = setup();
+    binding.refreshModels([
+      ...models,
+      { ...models[0]!, id: "gpt-6.3-astra", displayName: "GPT-6.3-Astra" },
+    ]);
+    expect(fields.primary.innerHTML).toContain("GPT-6.3-Astra");
+    expect(modelForm.read(form)).toEqual({
+      primary: "gpt-6-astra", fallback: "other",
+      primaryReasoningEffort: "ultra", fallbackReasoningEffort: "high",
+    });
+
+    binding.refreshModels([models[1]!]);
+    expect(fields.primary.innerHTML).toContain("gpt-6-astra（当前不可用）");
+    expect(fields.primary.value).toBe("gpt-6-astra");
+    expect(fields.primaryReasoningEffort.value).toBe("");
+    expect(fields.fallbackReasoningEffort.value).toBe("high");
+  });
 });
