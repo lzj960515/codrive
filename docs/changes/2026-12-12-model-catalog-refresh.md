@@ -19,4 +19,10 @@
 - 候选页面已通过浏览器验收：显示 9 个模型，手动刷新成功，并发草稿 `7`、GPT-6.3-Astra / GPT-6.2-Sol 及两项 `xhigh` 选择均保留。
 - 独立代码审查通过，未发现交付阻塞。
 
-发布、本机升级与运行验收将在完成后记录。
+## 发布与本机验收
+
+- 交付提交 `5e7956e955cf88d70e3e0c8b558ecefe563d05c7` 已推送 `main` 与 `v0.18.1`。[CI](https://github.com/lzj960515/codrive/actions/runs/48970186808) 的代码检查与发布包运行检查均通过。
+- [Release](https://github.com/lzj960515/codrive/actions/runs/48970187077) 的测试、类型、构建及打包检查通过，npm 上传返回 HTTP 404。该仓库已有同类发布凭据问题；本次沿用本机 npm 发布身份，上传返回 HTTP 202，处理完成后公开 [`codrive@0.18.1`](https://www.npmjs.com/package/codrive/v/0.18.1)，`latest` 已指向此版本。GitHub `npm` 环境的 `NPM_TOKEN` 仍待修复。
+- 本机安装同一提交生成的发布包，SHA-1 `bcc22de6886fe3e44d640ea001381d9de1068f48` 与 npm 公布的制品一致。停止旧服务、安装新版、执行 `codrive upgrade` 同步托管资源后重新启动，实际进程版本为 0.18.1，内置 Codex 为 0.177.3。
+- 全局默认模型设置为 `gpt-6.3-astra`，备用设置为 `gpt-6.2-sol`，两项推理强度均为 `xhigh`，每项目并发保持 4。保留项目显式覆盖配置。
+- 正式设置页已通过浏览器验收：显示并选中上述模型，刷新返回 9 个模型，Slack 显示已连接。`codrive doctor` 验证 Node、Codex、登录配置、4 项 Skill、1 项 Hook 与 4 条已信任 Hook 定义均正常；系统接口报告运行版本和 npm latest 均为 0.18.1，托管资源已对齐。
