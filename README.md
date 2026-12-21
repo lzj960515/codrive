@@ -54,7 +54,7 @@ When a decision is needed, choose **Reply here** on the board to send your answe
 
 Message the bot directly for general conversation, or bind a project channel and send ordinary messages without mentioning it. Each new channel message starts a conversation; replies stay in its thread. Ordinary requests are handled directly, while engineering work uses Codrive's existing development, independent review, and delivery workflow.
 
-[Slack setup and Mac operation](./docs/operations/slack.md) covers the app manifest, private token configuration, project binding, and Codex-native scheduled reports. Scheduled inspections report observed facts first and register follow-up work with that message as the reply destination.
+[Slack setup and Mac operation](./docs/operations/slack.md) covers the app manifest, private token configuration, project binding, and Codex-native scheduled reports. The [inspection board](./docs/architecture/milestones.md#巡检任务) groups new findings by date. Each investigation starts in its own task conversation and requires approval before implementation. Slack delivery remains available for Slack requests.
 
 Open **Runtime settings → Slack** on the local board to enter the workspace ID, authorized member ID, Bot `xoxb-…` Token, and Socket Mode `xapp-…` Token. Enable Slack and save to connect. Tokens stay in the local `~/.codrive/config.json` with mode `0600`; they are never returned to the settings form or embedded in source. Blank token fields preserve saved values for the same workspace. The guide also provides private-file configuration for an AI installer.
 

@@ -209,7 +209,7 @@ async function waitForScheduledResume(
 }
 
 function successfulReportForAction(
-  action: NonNullable<Task["requestedAction"]>,
+  action: "work" | "review" | "integrate",
   taskId: string,
   attemptId: string,
   reportOpportunityId: string,
@@ -275,6 +275,108 @@ async function failCapacityAndStartRetry(taskId: string, delayMs: number) {
   now = new Date(now.getTime() + delayMs);
   await workflow.retryScheduledExecutions(now);
 }
+
+describe("巡检任务", () => {
+  async function startInspection() {
+    const project = await workflow.registerProject({
+      name: "巡检", repositoryPath: "/workspace/game", defaultBranch: "main",
+      productDocument: "# 巡检\n",
+      tasks: ["旧链接失效", "漏单"].map((title) => ({
+        title, description: title, acceptanceCriteria: [],
+        source: { kind: "inspection" as const, requestId: "2026-12-21" },
+      })),
+    });
+    const taskIds = project.tasks.map(({ id }) => id);
+    return { first: taskIds[0]!, second: taskIds[1]!, projectId: project.project.id };
+  }
+
+  async function identity(taskId: string) {
+    const execution = (await store.findTask(taskId))!.task.currentExecution!;
+    return { taskId, attemptId: execution.attemptId, reportOpportunityId: execution.reportOpportunityId };
+  }
+
+  it("无需处理直接结束；同意修复后才在原回合工作，随后独立审查", async () => {
+    const { first, second, projectId } = await startInspection();
+    expect((await store.findTask(first))!.task).toMatchObject({
+      status: "investigating", requestedAction: "investigate",
+    });
+    const closed = await finishTaskExecution(first, { outcome: "no_action", summary: "已决定不维护旧链接。" });
+    expect(closed).toMatchObject({ status: "done", requestedAction: null });
+    expect((await store.listTaskActivities(projectId, first)).map(a => a.type)).toEqual(["no_action"]);
+    const initial = await identity(second);
+    await expect(workflow.submitReport({ ...initial, outcome: "completed", summary: "已修复" })).rejects.toThrow(/investigate/);
+    await expect(workflow.submitReport({ ...initial, outcome: "repair_authorized", summary: "建议修复" })).rejects.toThrow(/决定/);
+    const waiting = await finishTaskExecution(second, {
+      outcome: "needs_input", summary: "漏单", question: "商品编号超长被拒，是否修复？",
+    });
+    const resumed = await workflow.replyToDecision({
+      scope: "task", id: second, reportOpportunityId: waiting.currentExecution!.reportOpportunityId,
+      message: "改吧，先发 MR",
+    });
+    const before = await identity(second);
+    const work = await workflow.submitReport({
+      ...before, outcome: "repair_authorized", summary: "同意修复和提 MR。",
+    });
+    expect(work).toMatchObject({
+      status: "working", requestedAction: "work",
+      currentExecution: { action: "work", attemptId: initial.attemptId,
+        threadId: waiting.currentExecution!.threadId, turnId: resumed.currentExecution!.turnId },
+    });
+    expect(work.currentExecution!.reportOpportunityId).not.toBe(before.reportOpportunityId);
+    await finishTaskExecution(second, { outcome: "completed", summary: "已提 MR", candidateCommit: "abc", workspacePath: "/workspace/game/.worktrees/fix" });
+    const review = (await store.findTask(second))!.task.currentExecution!;
+    expect(review.action).toBe("review");
+    expect(review.threadId).not.toBe(work.currentExecution!.threadId);
+    await finishTaskExecution(second, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
+    expect((await store.findTask(second))!.task.currentExecution!).toMatchObject({
+      action: "integrate", threadId: work.currentExecution!.threadId,
+    });
+  });
+
+  it("Codex 原会话接手时不另派发，合入决定等待期间释放名额，接手前重新取得", async () => {
+    const { first, second } = await startInspection();
+    for (const taskId of [first, second]) {
+      const waiting = await finishTaskExecution(taskId, {
+        outcome: "needs_input", summary: "建议修复", question: "需要修复吗？",
+      });
+      const work = await workflow.submitReport({
+        ...await identity(taskId), outcome: "repair_authorized", summary: "已在主会话同意修复。",
+      });
+      expect(work.currentExecution).toMatchObject({
+        action: "work", threadId: waiting.currentExecution!.threadId, status: "awaiting_report",
+      });
+      await workflow.recoverTask(taskId, work.currentExecution!.attemptId);
+      expect(taskDispatcher.reminders).toHaveLength(0);
+      await workflow.submitReport({
+        ...await identity(taskId), outcome: "completed", summary: "已提 MR",
+        workspacePath: "/workspace/game/.worktrees/" + taskId, candidateCommit: "abc",
+      });
+      await finishTaskExecution(taskId, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
+    }
+    expect((await store.findTask(second))!.task.currentExecution).toBeUndefined();
+    const waiting = await finishTaskExecution(first, {
+      outcome: "needs_input", summary: "审查通过", question: "是否合入？",
+    });
+    expect((await store.findTask(second))!.task.currentExecution).toMatchObject({ action: "integrate", status: "running" });
+    const target = await identity(first);
+    const resume = () => workflow.execute({
+      type: "task.control", payload: { ...target, threadId: waiting.currentExecution!.threadId!, action: "resume_integration" },
+    });
+    await expect(resume()).rejects.toThrow(/合入其他任务/);
+    await expect(workflow.submitReport({ ...target, outcome: "completed", summary: "跳过接续", mergedCommit: "merged" })).rejects.toThrow(/合入资格/);
+    await finishTaskExecution(second, { outcome: "needs_input", summary: "另一个 MR", question: "是否合入？" });
+    await resume();
+    const waitingSecond = await identity(second);
+    const secondReply = () => workflow.replyToDecision({
+      scope: "task", id: second, reportOpportunityId: waitingSecond.reportOpportunityId, message: "合并",
+    });
+    await expect(secondReply()).rejects.toThrow(/合入其他任务/);
+    const merged = await workflow.submitReport({ ...await identity(first), outcome: "completed", summary: "已合入", mergedCommit: "merged" });
+    expect(merged.status).toBe("done");
+    await secondReply();
+    expect((await store.findTask(second))!.task.currentExecution!.status).toBe("running");
+  });
+});
 
 describe("WorkflowEngine", () => {
   it("applies global reasoning changes on the next planning retry while preserving the active turn", async () => {

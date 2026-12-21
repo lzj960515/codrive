@@ -21,7 +21,7 @@ node <skill-directory>/scripts/codrive-control.mjs milestone <milestone-id>
 
 `board` 返回默认看板中的未归档项目；`archived` 返回已归档项目及其数量。`project` 返回注册信息、完整 `PROJECT.md`、产品事实同步状态、最小规划状态、归档时间、任务与当前执行信息。`task` 返回任务登记信息、归属、当前状态、完整进展记录和推导后的 Codex 对话链接；有 `taskDocumentPath` 时按项目仓库根目录读取原 Markdown 文件获得当前任务正文，没有路径的历史任务读取 `description` 和 `acceptanceCriteria`。`milestone` 返回目标、验收、当前结论、未决活动和负责人对话入口。当前任务数量不能代替里程碑完成判断。
 
-项目的 `attention` 只表达需要处理的异常状态：`decision_requested` 表示需要在对应 Codex App 对话中作出决定，`blocked` 表示项目存在确定阻塞。没有 `attention` 时，项目按当前任务和规划状态正常推进。
+项目的 `attention` 只表达需要处理的异常状态：`decision_requested` 表示需要在看板或对应 Codex App 对话中作出决定，`blocked` 表示项目存在确定阻塞。没有 `attention` 时，项目按当前任务和规划状态正常推进。
 
 `local-projects` 通过本机 Codrive 服务只读 Codex 桌面端保存的工作空间名称和根目录。它与 `board` 中的产品登记分别核实：一个工作空间可以包含多个产品，同一个目录也可以对应不同的 Codrive 产品。记录不可用时返回 `available: false`，继续核实用户给定的真实目录；桌面保存数据只提供定位线索，目标目录中的 README、AGENTS 和用户意图决定实际身份。
 
@@ -55,7 +55,7 @@ node <skill-directory>/scripts/codrive-control.mjs slack-context <codex-thread-i
 
 公开频道创建和邀请需要 `channels:manage`，私有频道需要 `groups:write`。机器人需要加入项目频道，并取得普通消息事件的权限，才能免 `@` 接收文字。连接设置从本机私有 JSON 文件读取，包含 `enabled`、`teamId`、`authorizedUserId`、`botToken`、`appToken`；用文件传入凭据，结果只展示服务端脱敏设置。
 
-原生 Codex 定时报告或巡检结果使用同一发送入口：
+用户指定发送到 Slack 的普通报告使用以下入口。巡检报告直接登记到 Codrive，跳过 Slack。
 
 ```text
 node <skill-directory>/scripts/codrive-control.mjs slack-report <project-id> --json '<report-json>'
@@ -73,8 +73,6 @@ node <skill-directory>/scripts/codrive-control.mjs slack-report <project-id> --j
 ```
 
 一次报告生成一个请求身份，在同次发送重试时复用。以进程退出码 `0`、`ok: true` 和 `result` 中的真实 `messageTs`、`source`、`replyTarget` 确认发送成功；再次请求同一报告时沿用返回的消息位置。
-
-巡检在本地保留操作、预期、实际结果与直接证据。向频道发一份简报，先说用户影响和是否需要行动，再列关键事实。链接使用带标题的 Markdown 网页链接。收到回执后，使用 `$codrive-work` 在同一次登记中将全部新调查任务关联到这份报告。普通结果回报告串，需要决定时服务单独发卡。无异常就结束。发送失败时保留报告与请求身份，登记失败时复用原回执和整批任务。
 
 用户发来的图片和文件会下载到本机，消息上下文给出文件名、类型与绝对路径。按任务需要用看图或文件工具读取。需要把生成的文件交给用户时，完成文件写入，再按上面的来源查询取得实际 `replyTarget`，将文件上传到原会话：
 
@@ -145,7 +143,7 @@ node <skill-directory>/scripts/codrive-control.mjs task-control <task-id> resche
 node <skill-directory>/scripts/codrive-control.mjs task-control <task-id> cancel --json '<decision-json>'
 ```
 
-模型容量失败会在原 attempt 和原对话中按 5 秒、10 秒、20 秒自动重试三次，然后切换到 fallback 模型继续恢复。Fallback 同样重试三次；全部耗尽后任务才进入 `blocked`。此时任务级 `retry` 创建新的 attempt。`waiting_for_input` 由用户在原开发对话中回复，随后继续同一个 attempt。
+模型容量失败会在原 attempt 和原对话中按 5 秒、10 秒、20 秒自动重试三次，然后切换到 fallback 模型继续恢复。Fallback 同样重试三次；全部耗尽后任务才进入 `blocked`。此时任务级 `retry` 创建新的 attempt。`waiting_for_input` 可从看板或原任务对话回复，已有 Slack 待决定消息仍可答复。Codex 在原会话继续同一个 attempt，通过 `$codrive-task` 汇报。
 
 `waiting_for_resume` 是计划等待：保留原阶段、attempt、thread、模型路由和 AI 编写的 `resumePrompt` 检查点，同时释放项目容量与 integrate 的仓库资格。`continue` 提前继续同一执行；`reschedule` 通过唯一的 `--json` 参数接收新的未来 RFC 3339 绝对时间：
 
@@ -180,7 +178,7 @@ node <skill-directory>/scripts/codrive-control.mjs task-control <task-id> resche
 }
 ```
 
-`changes` 可修改 `title`、`taskDocumentPath` 或 `milestoneId`；没有文档路径的历史任务还可修改 `description` 和 `acceptanceCriteria`。历史未开始任务首次设置文档路径时转为文档模式。新写的任务文档放在项目仓库的 `docs/tasks/`，按[任务文档模板](../codrive-work/references/task-document.md)填写并读回，再登记 `taskDocumentPath`。归属只能指向同项目开放里程碑，解除归属使用 `null`。只发送需要改变的字段：
+`changes` 可修改 `title`、`taskDocumentPath` 或 `milestoneId`；没有文档路径的历史任务还可修改 `description` 和 `acceptanceCriteria`。历史未开始任务首次设置文档路径时转为文档模式。新写的任务文档放在项目仓库的 `docs/tasks/`，按[任务文档写法](../codrive-work/references/task-document.md)填写并读回，再登记 `taskDocumentPath`。归属只能指向同项目开放里程碑，解除归属使用 `null`。只发送需要改变的字段：
 
 ```text
 node <skill-directory>/scripts/codrive-control.mjs task-update <task-id> --json '<task-update-json>'
@@ -253,8 +251,6 @@ node <skill-directory>/scripts/codrive-control.mjs product-document-changed <pro
 ```
 
 脚本读取当前磁盘文件并计算新哈希；Codrive 再次读取并验证非空文档、预期版本、预期哈希和新哈希，随后记录决定摘要、推进规划修订、终止失效的项目选择并重新调度。版本或哈希冲突时重新读取项目，不覆盖磁盘内容，并根据当前事实重新整理修改。文件内容没有变化时不创建新的产品事实版本。
-
-任务级问题可以在原开发或审查对话中回答，也可以通过当前 Slack 待决定消息答复。Codex 在对应原执行继续处理并通过 `$codrive-task` 汇报；原始聊天留在原生会话中。
 
 所有写命令只在 Codrive 返回成功响应后输出 `ok: true` 和 `result`，并以退出码 `0` 结束；HTTP 或 JSON 校验失败时以非零状态退出。读取命令继续直接输出查询结果。
 

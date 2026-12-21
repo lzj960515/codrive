@@ -3,7 +3,7 @@ import type { DecisionReplyTarget } from "../../domain/decision-reply.js";
 interface DecisionReplyElements {
   dialog: Pick<HTMLDialogElement, "open" | "showModal" | "close">;
   message: Pick<HTMLTextAreaElement, "value" | "disabled" | "focus">;
-  question: Pick<HTMLElement, "textContent">;
+  showQuestion: (question: string) => void;
   status: Pick<HTMLElement, "textContent">;
   submit: Pick<HTMLButtonElement, "disabled" | "textContent">;
   cancel: Pick<HTMLButtonElement, "disabled">;
@@ -35,9 +35,9 @@ export function createDecisionReplyController(options: DecisionReplyElements & {
   }
 
   function open(decision: DecisionReplyTarget, question: string) {
-    if (options.dialog.open) return;
+    if (sending || options.dialog.open) return;
     target = { ...decision };
-    options.question.textContent = question;
+    options.showQuestion(question);
     options.message.value = "";
     options.status.textContent = "";
     setSending(false);
@@ -68,5 +68,16 @@ export function createDecisionReplyController(options: DecisionReplyElements & {
     options.onSent();
   }
 
-  return { open, close, send };
+  async function choose(decision: DecisionReplyTarget, message: string) {
+    if (sending || options.dialog.open) return;
+    sending = true;
+    try {
+      await options.send({ ...decision, message });
+      options.onSent();
+    } finally {
+      sending = false;
+    }
+  }
+
+  return { open, close, send, choose };
 }

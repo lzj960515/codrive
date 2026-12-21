@@ -54,6 +54,8 @@ import type {
   ProjectControlAction,
   ProductDocumentChange,
   ProjectReport,
+  InspectionReport,
+  RecordInspectionInput,
   ProjectSnapshot,
   Task,
   TaskActivity,
@@ -67,6 +69,7 @@ import type {
 import {
   applyTaskReport,
   startTaskExecution,
+  statusForTaskAction,
   taskCanBeCancelled,
   taskHasActiveTurn,
   validateTaskReport,
@@ -273,6 +276,8 @@ export class WorkflowEngine {
         return this.reportDiscovery(command.payload);
       case "project.register":
         return this.registerProject(command.payload);
+      case "project.record_inspection":
+        return this.recordInspection(command.payload);
       case "project.add_work":
         return this.addProjectWork(
           command.payload.projectId,
@@ -307,6 +312,8 @@ export class WorkflowEngine {
             return this.retryTask(command.payload.taskId);
           case "continue":
             return this.continueTaskNow(command.payload.taskId);
+          case "resume_integration":
+            return this.resumeInspectionIntegration(command.payload);
           case "reschedule":
             return this.rescheduleTaskResume(
               command.payload.taskId,
@@ -1120,7 +1127,7 @@ export class WorkflowEngine {
   }
 
   private assertCurrentDecision(
-    input: DecisionReplyInput,
+    input: DecisionReplyTarget,
     target: DecisionReplyTarget | null,
   ): void {
     if (
@@ -1134,16 +1141,7 @@ export class WorkflowEngine {
       );
   }
 
-  private async replyToTaskDecision(
-    input: DecisionReplyInput,
-    message: string,
-  ): Promise<Task> {
-    const { project, task } = await this.requireTask(input.id);
-    const activities = await this.store.listTaskActivities(project.id, task.id);
-    this.assertCurrentDecision(
-      input,
-      taskDecisionReply(project, task, activities),
-    );
+  private async assertDecisionCanContinue(project: Project, task: Task): Promise<void> {
     if (!(await this.taskCanContinue(project, task)))
       throw new WorkflowConflictError(
         "当前任务仍在等待里程碑决定或前置任务，请先处理对应事项。",
@@ -1170,6 +1168,50 @@ export class WorkflowEngine {
           "仓库当前正在合入其他任务，请等它结束后再回复。",
         );
     }
+  }
+
+  private resumeInspectionIntegration(
+    input: Pick<TaskExecutionIdentity, "taskId" | "attemptId" | "threadId"> & { reportOpportunityId: string },
+  ): Promise<Task> {
+    return this.enqueue(async () => {
+      const { project, task } = await this.requireTask(input.taskId);
+      const execution = task.currentExecution;
+      if (task.source?.kind !== "inspection" || execution?.action !== "integrate" ||
+          input.attemptId !== execution.attemptId || input.threadId !== execution.threadId) {
+        throw new WorkflowConflictError("请在本次巡检任务的原会话中接续合入。");
+      }
+      const activities = await this.store.listTaskActivities(project.id, task.id);
+      this.assertCurrentDecision(
+        { scope: "task", id: task.id, reportOpportunityId: input.reportOpportunityId },
+        taskDecisionReply(project, task, activities),
+      );
+      await this.assertDecisionCanContinue(project, task);
+      const resumed = this.continueInCurrentConversation({ ...task, status: "integrating" });
+      await this.store.saveTask(project.id, resumed);
+      await this.recordEvent({
+        type: "decision.replied",
+        projectId: project.id,
+        taskId: task.id,
+        attemptId: input.attemptId,
+        threadId: input.threadId,
+        before: taskLifecycleState(task),
+        after: taskLifecycleState(resumed),
+      });
+      return resumed;
+    });
+  }
+
+  private async replyToTaskDecision(
+    input: DecisionReplyInput,
+    message: string,
+  ): Promise<Task> {
+    const { project, task } = await this.requireTask(input.id);
+    const activities = await this.store.listTaskActivities(project.id, task.id);
+    this.assertCurrentDecision(
+      input,
+      taskDecisionReply(project, task, activities),
+    );
+    await this.assertDecisionCanContinue(project, task);
     const threadId = task.currentExecution!.threadId!;
     const taskForTurn = this.prepareTaskForTurn(project, task, {
       rotateReportOpportunity: true,
@@ -1398,83 +1440,115 @@ export class WorkflowEngine {
   ): Promise<ProjectSnapshot> {
     return this.enqueue(async () => {
       const snapshot = await this.requireSnapshot(projectId);
-      const pendingTasks = this.unregisteredProjectWork(snapshot.tasks, tasks);
-      if (pendingTasks.length === 0) return snapshot;
-      if (snapshot.project.status === "cancelled") {
-        throw new WorkflowConflictError(
-          `Cancelled project ${projectId} cannot accept work`,
-        );
+      const added = await this.registerWork(snapshot, tasks, decisionSummary, productDocumentChange);
+      if (!added.length) return snapshot;
+      await this.reconcileInternal();
+      return this.requireSnapshot(projectId);
+    });
+  }
+
+  private recordInspection(input: RecordInspectionInput): Promise<InspectionReport> {
+    return this.enqueue(async () => {
+      const { projectId, date, markdown, tasks } = input;
+      const snapshot = await this.requireSnapshot(projectId);
+      if (isProjectArchived(snapshot.project) || snapshot.project.status === "cancelled") {
+        throw new WorkflowConflictError("归档或取消的项目已停止巡检。");
       }
-      if (!decisionSummary.trim())
-        throw new WorkflowConflictError("Work requires a decision summary");
-      await this.validateTaskDocuments(snapshot.project.repositoryPath, pendingTasks);
-      const acceptedDocument = productDocumentChange
-        ? await this.acceptProductDocumentChange(snapshot.project, {
-            ...productDocumentChange,
-            decisionSummary,
-          })
-        : undefined;
-      if (
-        !acceptedDocument &&
-        !(await this.productDocumentIsCurrent(snapshot.project))
-      )
-        throw new WorkflowConflictError("PROJECT.md has unrecorded changes");
-      for (const task of pendingTasks)
-        await this.validateTaskMilestone(snapshot.project, task.milestoneId);
-      await this.store.addTasks(projectId, pendingTasks);
-      const currentProject = hasActiveProjectExecution(snapshot.project)
-        ? await this.requirePlanningCoordinator().cancel(snapshot.project)
-        : snapshot.project;
-      const changedAt = this.now();
-      const project: Project = {
-        ...currentProject,
-        ...(acceptedDocument
-          ? {
-              productFacts: {
-                revision: currentProject.productFacts.revision + 1,
-                digest: acceptedDocument.digest,
-                changedAt,
-              },
-            }
-          : {}),
-        status: "active",
-        requestedAction: null,
-        planning: advancePlanning(
-          currentProject.planning,
-          "work_added",
-          changedAt,
-          this.maxConcurrentTasks,
-        ),
-        updatedAt: changedAt,
-      };
-      await this.store.saveProject(project);
-      if (acceptedDocument)
-        await this.recordProductDocumentChange(
-          snapshot.project,
-          project,
-          acceptedDocument,
-        );
-      await this.recordSupersededSelection(
+      const added = await this.registerWork(snapshot, tasks.map((task) => ({
+        ...task, source: { kind: "inspection", requestId: date },
+      })), date + " 巡检登记调查任务");
+      // 请求重投沿用同一批任务，次日即使标题相同也独立登记。
+      const batch = added.length ? added : snapshot.tasks.filter(({ source }) =>
+        source?.kind === "inspection" && source.requestId === date);
+      const report = { date, markdown, taskIds: batch.map((task) => task.id) };
+      await this.recordEvent({ type: "project.inspection_recorded", projectId, data: report });
+      if (tasks.length) await this.reconcileInternal();
+      return report;
+    });
+  }
+
+  private async registerWork(
+    snapshot: ProjectSnapshot,
+    tasks: CreateTaskInput[],
+    decisionSummary: string,
+    productDocumentChange?: Omit<ProductDocumentChange, "decisionSummary">,
+  ): Promise<Task[]> {
+    const projectId = snapshot.project.id;
+    const pendingTasks = this.unregisteredProjectWork(snapshot.tasks, tasks);
+    if (pendingTasks.length === 0) return [];
+    if (snapshot.project.status === "cancelled") {
+      throw new WorkflowConflictError(
+        `Cancelled project ${projectId} cannot accept work`,
+      );
+    }
+    if (!decisionSummary.trim())
+      throw new WorkflowConflictError("Work requires a decision summary");
+    await this.validateTaskDocuments(snapshot.project.repositoryPath, pendingTasks);
+    const acceptedDocument = productDocumentChange
+      ? await this.acceptProductDocumentChange(snapshot.project, {
+          ...productDocumentChange,
+          decisionSummary,
+        })
+      : undefined;
+    if (
+      !acceptedDocument &&
+      !(await this.productDocumentIsCurrent(snapshot.project))
+    )
+      throw new WorkflowConflictError("PROJECT.md has unrecorded changes");
+    for (const task of pendingTasks)
+      await this.validateTaskMilestone(snapshot.project, task.milestoneId);
+    const added = await this.store.addTasks(projectId, pendingTasks);
+    const currentProject = hasActiveProjectExecution(snapshot.project)
+      ? await this.requirePlanningCoordinator().cancel(snapshot.project)
+      : snapshot.project;
+    const changedAt = this.now();
+    const project: Project = {
+      ...currentProject,
+      ...(acceptedDocument
+        ? {
+            productFacts: {
+              revision: currentProject.productFacts.revision + 1,
+              digest: acceptedDocument.digest,
+              changedAt,
+            },
+          }
+        : {}),
+      status: "active",
+      requestedAction: null,
+      planning: advancePlanning(
+        currentProject.planning,
+        "work_added",
+        changedAt,
+        this.maxConcurrentTasks,
+      ),
+      updatedAt: changedAt,
+    };
+    await this.store.saveProject(project);
+    if (acceptedDocument)
+      await this.recordProductDocumentChange(
         snapshot.project,
         project,
-        "work_added",
+        acceptedDocument,
       );
-      await this.recordEvent({
-        type: "project.work_added",
-        projectId,
-        before: projectLifecycleState(snapshot.project),
-        after: projectLifecycleState(project),
-        data: { taskCount: pendingTasks.length, decisionSummary },
-      });
-      await this.recordPlanningRevision(
-        project,
-        snapshot.project.planning.revision,
-      );
-      for (const id of new Set(pendingTasks.map((task) => task.milestoneId)))
-        if (id) await this.advanceMilestone(id);
-      await this.reconcileInternal();
-      return (await this.store.getProject(projectId))!;
+    await this.recordSupersededSelection(
+      snapshot.project,
+      project,
+      "work_added",
+    );
+    await this.recordEvent({
+      type: "project.work_added",
+      projectId,
+      before: projectLifecycleState(snapshot.project),
+      after: projectLifecycleState(project),
+      data: { taskCount: pendingTasks.length, decisionSummary },
     });
+    await this.recordPlanningRevision(
+      project,
+      snapshot.project.planning.revision,
+    );
+    for (const id of new Set(pendingTasks.map((task) => task.milestoneId)))
+      if (id) await this.advanceMilestone(id);
+    return added;
   }
 
   private unregisteredProjectWork(existing: Task[], inputs: CreateTaskInput[]): CreateTaskInput[] {
@@ -1718,6 +1792,19 @@ export class WorkflowEngine {
         );
       }
       validateTaskReport(found.task, report, this.now());
+      if (report.outcome === "repair_authorized") {
+        const decision = projectTaskActivities(activities).latestDecisionRequest;
+        if (decision?.attemptId !== execution.attemptId || decision.action !== "investigate") {
+          throw new InvalidTaskReportError("请先在当前调查中请求用户决定，收到明确同意后再继续修复。");
+        }
+        if (execution.status === "waiting_for_input") {
+          await this.assertDecisionCanContinue(found.project, found.task);
+        }
+      }
+      if (found.task.source?.kind === "inspection" && execution.action === "integrate" &&
+          execution.status === "waiting_for_input" && !["needs_input", "blocked"].includes(report.outcome)) {
+        throw new WorkflowConflictError("请在原会话先用 resume-integration 重新取得合入资格。");
+      }
       validateBoundWorkReport(execution, activities, report);
 
       const repositoryPath = await this.repositoryPathForReport(
@@ -1758,6 +1845,7 @@ export class WorkflowEngine {
       });
 
       if (
+        report.outcome === "repair_authorized" ||
         execution.turnCompletedAt ||
         execution.status === "waiting_for_input"
       ) {
@@ -2054,6 +2142,11 @@ export class WorkflowEngine {
         execution.status === "awaiting_report" &&
         (execution.turnCompletedAt || !execution.turnId)
       ) {
+        // 桌面端接手后没有本服务可观察的 turn，在现有租约内等原会话汇报。
+        if (!execution.turnId && execution.turnCompletedAt && execution.leaseExpiresAt &&
+            Date.parse(execution.leaseExpiresAt) > Date.parse(this.now())) {
+          return found.task;
+        }
         return this.continueTaskReportRequest(
           found.project,
           found.task,
@@ -3538,7 +3631,9 @@ export class WorkflowEngine {
       this.now(),
       reportSubmittedAt,
     );
-    if (completed.currentExecution?.status === "waiting_for_input") {
+    if (report.outcome === "repair_authorized") {
+      completed = this.continueInCurrentConversation(completed);
+    } else if (completed.currentExecution?.status === "waiting_for_input") {
       completed = this.rotateReportOpportunity(completed);
     }
     await this.store.saveTask(project.id, completed);
@@ -4072,6 +4167,21 @@ export class WorkflowEngine {
     });
   }
 
+  /** 看板答复沿用服务已启动的回合；桌面直接答复时只接收结果，不再抢占同一线程。 */
+  private continueInCurrentConversation(task: Task): Task {
+    const continued = this.rotateReportOpportunity(task);
+    const execution = continued.currentExecution!;
+    delete execution.submittedActivityId;
+    if (execution.status === "waiting_for_input") {
+      execution.status = "awaiting_report";
+      execution.leaseExpiresAt = this.leaseExpiration();
+      delete execution.turnId;
+      delete execution.turnStartedAt;
+      delete execution.reportReminderCount;
+    }
+    return { ...continued, updatedAt: this.now() };
+  }
+
   private rotateReportOpportunity(task: Task): Task {
     return {
       ...task,
@@ -4369,7 +4479,7 @@ function availableProjectPlanningCapacity(
 ): number {
   const reservedWorkTasks = snapshot.tasks.filter(
     ({ status, requestedAction }) =>
-      status === "backlog" && requestedAction === "work",
+      status === "backlog" && requestedAction !== null,
   ).length;
   return Math.max(
     0,
@@ -4413,7 +4523,7 @@ function compareTaskDispatchCandidates(
   right: { project: Project; task: Task },
 ): number {
   const actionPriority = (task: Task) =>
-    task.requestedAction === "work" ? 1 : 0;
+    task.requestedAction === "work" || task.requestedAction === "investigate" ? 1 : 0;
   return (
     actionPriority(left.task) - actionPriority(right.task) ||
     left.task.updatedAt.localeCompare(right.task.updatedAt) ||
@@ -4474,14 +4584,6 @@ function completedProjectExecution(
     status: "completed",
     finishedAt: now,
   };
-}
-
-function statusForTaskAction(
-  action: NonNullable<Task["requestedAction"]>,
-): Task["status"] {
-  if (action === "review") return "reviewing";
-  if (action === "integrate") return "integrating";
-  return "working";
 }
 
 function eventForTask(task: Task): string {

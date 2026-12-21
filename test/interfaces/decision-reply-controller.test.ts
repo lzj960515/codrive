@@ -10,12 +10,22 @@ function createFixture(send = vi.fn(async (_payload: unknown): Promise<void> => 
   const cancel = { disabled: false };
   const close = { disabled: false };
   const onSent = vi.fn();
-  const controller = createDecisionReplyController({ dialog, message, question, status, submit, cancel, close, send, onSent });
+  const controller = createDecisionReplyController({ dialog, message, showQuestion: text => { question.textContent = text; }, status, submit, cancel, close, send, onSent });
   const target = { scope: "task" as const, id: "task-a", reportOpportunityId: "report-a" };
   return { controller, dialog, message, question, status, submit, cancel, close, send, onSent, target };
 }
 
 describe("decision reply", () => {
+  it("sends a choice to the original task without opening the reply dialog", async () => {
+    const ui = createFixture();
+    const request = ui.controller.choose(ui.target, "提交草稿 MR");
+    await ui.controller.choose(ui.target, "暂缓");
+    await request;
+    expect(ui.dialog.open).toBe(false);
+    expect(ui.send).toHaveBeenCalledExactlyOnceWith({ ...ui.target, message: "提交草稿 MR" });
+    expect(ui.onSent).toHaveBeenCalledOnce();
+  });
+
   it("does not send an empty reply and lets the user cancel without sending", async () => {
     const ui = createFixture();
     ui.controller.open(ui.target, "继续发布？");

@@ -385,6 +385,38 @@ describe("bundled Skill scripts", () => {
     expect(context.productFacts.status).toBe("current");
   });
 
+  it("records inspection reports without a Slack destination, including days with no findings", async () => {
+    const repositoryPath = join(stateDirectory, "inspection-repository");
+    const { project } = await store.createProject({
+      name: "巡检",
+      repositoryPath,
+      defaultBranch: "main",
+      productDocument: "# 订单同步\n",
+      tasks: [],
+    });
+    const taskDocumentPath = await writeTaskDocument(repositoryPath, "sync", "# 调查订单同步失败\n");
+    const first = {
+      date: "2026-12-21",
+      markdown: "周五至周日共 4 次失败，涉及同一笔订单。\n\n实际影响待查。",
+      tasks: [{ title: "调查订单同步失败", taskDocumentPath }],
+    };
+    const receipt = commandResult<{ taskIds: string[] }>(
+      await runSkill("codrive-work", ["inspection", project.id], first),
+    );
+    expect(receipt.taskIds).toHaveLength(1);
+    const [taskId] = receipt.taskIds;
+    const context = JSON.parse(await runSkill("codrive-task", ["context", taskId!]));
+    expect(context).toMatchObject({
+      source: { kind: "inspection", requestId: first.date },
+      replyTarget: null,
+      taskDocumentPath,
+    });
+    const quiet = { date: "2026-12-22", markdown: "周一各项检查正常。" };
+    expect(commandResult(await runSkill("codrive-work", ["inspection", project.id], {
+      ...quiet, tasks: [],
+    }))).toEqual({ ...quiet, taskIds: [] });
+  });
+
   it("registers a goal without tasks and reports an evidence-backed plan", async () => {
     const repositoryPath = join(stateDirectory, "social-rehearsal-repository");
     const created = commandResult<ProjectSnapshot>(await runSkill("codrive-forge", ["register"], {

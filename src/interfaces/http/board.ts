@@ -60,7 +60,7 @@ export function renderBoardPage(accessToken: string): string {
         <h2 id="decision-reply-title">回复当前决定</h2>
         <button id="decision-reply-close" class="icon-button" type="button" aria-label="关闭回复">×</button>
       </header>
-      <p id="decision-reply-context" class="decision-reply-context"></p>
+      <div id="decision-reply-context" class="decision-reply-context markdown-body"></div>
       <label class="decision-reply-label" for="decision-reply-message">你的回复</label>
       <textarea id="decision-reply-message" rows="5" maxlength="20000" placeholder="填写你的决定或补充说明…" aria-describedby="decision-reply-error" autofocus></textarea>
       <p id="decision-reply-error" class="decision-reply-error" role="alert"></p>

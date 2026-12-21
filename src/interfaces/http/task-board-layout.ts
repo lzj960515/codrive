@@ -21,6 +21,7 @@ export const taskBoardLayout = {
   ],
   statusColumns: {
     backlog: "backlog",
+    investigating: "working",
     working: "working",
     reviewing: "reviewing",
     integrating: "integrating",

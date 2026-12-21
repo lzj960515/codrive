@@ -27,7 +27,7 @@ export function taskHoldsIntegrationLease(
   const execution = task.currentExecution;
   if (
     execution?.status === "waiting_for_input" &&
-    restrictedTaskIds.has(task.id)
+    (task.source?.kind === "inspection" || restrictedTaskIds.has(task.id))
   )
     return false;
   return Boolean(

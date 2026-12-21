@@ -12,6 +12,7 @@ const projectStatuses = new Set<string>(["active", "idle", "cancelled"]);
 const schedulingStatuses = new Set<string>(["running", "paused"]);
 const taskStatuses = new Set<string>([
   "backlog",
+  "investigating",
   "working",
   "reviewing",
   "integrating",
@@ -20,7 +21,7 @@ const taskStatuses = new Set<string>([
   "done",
   "cancelled",
 ]);
-const taskActions = new Set<string>(["work", "review", "integrate"]);
+const taskActions = new Set<string>(["investigate", "work", "review", "integrate"]);
 const executionStatuses = new Set<string>([
   "pending",
   "running",
@@ -33,6 +34,8 @@ const executionStatuses = new Set<string>([
   "interrupted",
 ]);
 const taskActivityTypes = new Set<string>([
+  "no_action",
+  "repair_authorized",
   "work_completed",
   "review_approved",
   "review_changes_requested",
@@ -142,7 +145,7 @@ export function assertCurrentTask(task: Task): Task {
       );
     }
   }
-  if (action === "work" && execution?.workActivityId) {
+  if ((action === "work" || action === "investigate") && execution?.workActivityId) {
     throw new Error(
       `Work execution ${execution.attemptId} cannot bind a prior work activity in schema v5`,
     );

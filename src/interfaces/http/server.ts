@@ -210,6 +210,19 @@ export function createHttpServer(
     },
   );
   server.get<{ Params: { projectId: string } }>(
+    "/api/projects/:projectId/inspections",
+    async (request, reply) => {
+      const { projectId } = request.params;
+      const { date } = z.object({ date: z.iso.date().optional() }).parse(request.query);
+      if (!(await dependencies.store.getProject(projectId))) {
+        return reply.code(404).send({ error: "Project not found" });
+      }
+      const reports = await dependencies.store.listInspections(projectId);
+      const report = date ? reports.find((item) => item.date === date) : reports[0];
+      return { dates: reports.map((item) => item.date), report: report ?? null };
+    },
+  );
+  server.get<{ Params: { projectId: string } }>(
     "/api/projects/:projectId/settings",
     async (request, reply) => {
       if (!(await dependencies.store.getProject(request.params.projectId))) {

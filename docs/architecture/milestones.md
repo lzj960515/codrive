@@ -80,6 +80,17 @@ Context reads preserve the identity of an active planning execution. Live `turn/
 The four managed Skills remain the entry points: Forge registers product goals, Work adds or revises authorized work, Task routes selection/assessment/task stages, and Control reads current progress and applies confirmed controls. Detailed AI judgment lives in `codrive-task/references/planning.md`; this page owns the product lifecycle.
 
 
+## 巡检任务
+
+定时检查由 Codex 发起。每轮用 `codrive-work inspection` 调用 `project.record_inspection`，一次提交计划日期 `date`、报告正文 `markdown` 和本轮任务 `tasks`。服务把报告和本轮新建的任务 ID 写入项目事件 `project.inspection_recorded`。报告可以没有任务。来源为 `inspection`，使用日期作为同批请求的标识，不带 Slack 回执。不同日期的发现各自建单，旧任务保留原始来源。
+
+打开项目的 **巡检** 页，按日期查阅报告和本轮发现。列表使用原任务的当前状态，待决定项排在前面。正文和问题由 AI 使用 Markdown 说明原业务需求、实际影响、建议及本次授权的边界。可直接选择推荐操作、补充意见或打开 Codex 主会话。原任务活动保留技术证据。独立审查另有对话。
+
+1. 巡检任务登记时直接排入调查队列，按项目并发名额在各自主会话执行只读调查 `investigate`。调查结论为 `no_action` 时直接结束。值得修复时先报告 `needs_input`。
+2. 用户明确同意后，同一会话以 `repair_authorized` 进入 `work`，使用新的报告机会。追问和补证仍在调查阶段。用户意图由当前会话结合上下文判断。
+3. 真正的交付走独立审查。通过后回主会话核对 MR 和授权，需要用户决定时在合入阶段提问。等待期间释放仓库合入名额。看板回复会先重新取得资格，桌面端直接接手时用 `resume-integration`。合入、生产发布和数据处理按各自授权范围推进。
+4. 看板通过 `GET /api/projects/:projectId/inspections` 获取日期列表和所选报告，省略 `date` 查询参数时取最近一份。任务活动、问题和回复沿用任务详情及 `decision.reply`。GitLab 状态由任务会话在征询和执行前读取，页面不轮询 GitLab。
+
 ## Project workspace
 
 The task tab retains all task states, including completed and cancelled work.

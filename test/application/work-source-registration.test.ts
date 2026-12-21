@@ -89,6 +89,62 @@ describe("external work registration", () => {
     });
   }
 
+  it("registers independent daily investigations without Slack, even for the same symptom", async () => {
+    const { project } = await workflow.registerProject(projectInput());
+    const projectId = project.id;
+    const record = (date: string, markdown: string, tasks: object[] = []) =>
+      command({ type: "project.record_inspection", payload: { projectId, date, markdown, tasks } });
+    const read = (query = "") => server.inject({
+      url: "/api/projects/" + projectId + "/inspections" + query,
+      headers: { "x-codrive-token": "test-token" },
+    });
+    expect((await read()).json()).toEqual({ dates: [], report: null });
+    const quiet = await record("2026-12-21", "周五至周日未发现异常。");
+    expect(quiet.statusCode).toBe(200);
+    expect(quiet.json().taskIds).toEqual([]);
+    expect(projectExecutor.started).toHaveLength(0);
+    const { title, taskDocumentPath } = await taskInput("店铺无法登录");
+    const submit = () => record("2026-12-22", "登录回调超时。", [{ title, taskDocumentPath }]);
+    const [first, retry] = await Promise.all([submit(), submit()]);
+    expect(first.statusCode).toBe(200);
+    expect(retry.json()).toEqual(first.json());
+    const [id] = first.json().taskIds;
+    expect((await store.getProject(projectId))?.tasks).toMatchObject([
+      { id, source: { kind: "inspection", requestId: "2026-12-22" } },
+    ]);
+    expect((await store.findTask(id))!.task.replyTarget).toBeUndefined();
+    const next = await taskInput("第二天登录失败");
+    const repeated = await record("2026-12-23", "登录回调超时。", [{ title, taskDocumentPath: next.taskDocumentPath }]);
+    expect(repeated.statusCode).toBe(200);
+    expect(repeated.json().taskIds).toHaveLength(1);
+    expect(repeated.json().taskIds).not.toContain(id);
+    expect((await read()).json()).toEqual({
+      dates: ["2026-12-23", "2026-12-22", "2026-12-21"], report: repeated.json(),
+    });
+    expect((await read("?date=2026-12-21")).json().report).toEqual(quiet.json());
+    expect((await store.getProject(projectId))?.tasks).toHaveLength(2);
+  });
+
+  it("starts the next investigation when a decision frees a slot, without asking planning to choose", async () => {
+    const { project } = await workflow.registerProject(projectInput());
+    const tasks = await Promise.all(["订单", "报表", "汇率"].map(async (title) => ({
+      title, taskDocumentPath: (await taskInput(title)).taskDocumentPath,
+    })));
+    const result = await command({ type: "project.record_inspection", payload: {
+      projectId: project.id, date: "2026-12-21", markdown: "三项待调查", tasks,
+    } });
+    const [first, , third] = result.json().taskIds;
+    expect(taskDispatcher.started).toHaveLength(2);
+    const execution = (await store.findTask(first))!.task.currentExecution!;
+    await workflow.submitReport({
+      taskId: first, attemptId: execution.attemptId, reportOpportunityId: execution.reportOpportunityId,
+      outcome: "needs_input", summary: "订单未同步", question: "是否修复？",
+    });
+    await workflow.completeTurn(first, execution.attemptId, execution.turnId!);
+    expect((await store.findTask(third))?.task.status).toBe("investigating");
+    expect(projectExecutor.started).toHaveLength(0);
+  });
+
   it("registers a project without inventing development work", async () => {
     const response = await command({ type: "project.register", payload: projectInput() });
     expect(response.statusCode).toBe(200);

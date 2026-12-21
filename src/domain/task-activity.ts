@@ -274,6 +274,9 @@ function activityType(
 ): TaskActivityType {
   if (outcome === "needs_input") return "decision_requested";
   if (outcome === "blocked") return "blocked";
+  if (action === "investigate" && (outcome === "no_action" || outcome === "repair_authorized")) {
+    return outcome;
+  }
   if (action === "work" && outcome === "completed") return "work_completed";
   if (action === "review" && outcome === "approved") return "review_approved";
   if (action === "review" && outcome === "changes_requested") {

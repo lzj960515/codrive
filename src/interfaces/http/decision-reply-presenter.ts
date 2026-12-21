@@ -7,13 +7,19 @@ export function createDecisionReplyPresenter(escapeHtml: (value: string) => stri
     question: string,
     threadId: string | null | undefined,
     conversationLabel = "前往对应对话回复",
+    choices: string[] = [],
   ): string {
     const conversation = threadId
       ? '<a class="detail-link' + (target ? '' : ' primary') + '" href="codex://threads/' + escapeHtml(threadId) + '">' + escapeHtml(conversationLabel) + ' <span>↗</span></a>'
       : '';
+    const binding = ' type="button" data-decision-reply="' + escapeHtml(JSON.stringify(target ?? null)) + '"';
     const reply = target
-      ? '<button class="primary-button" type="button" data-decision-reply="' + escapeHtml(JSON.stringify(target)) + '" data-decision-question="' + escapeHtml(question) + '" aria-haspopup="dialog">在此回复</button>'
+      ? '<button class="' + (choices.length ? 'quiet-button' : 'primary-button') + '"' + binding + ' data-decision-question="' + escapeHtml(question) + '" aria-haspopup="dialog">' + (choices.length ? '其他意见' : '在此回复') + '</button>'
       : '';
-    return conversation || reply ? '<div class="decision-actions">' + conversation + reply + '</div>' : '';
+    const options = target ? choices.map((choice, index) =>
+      '<button class="' + (index ? 'action-button' : 'primary-button') + '"' + binding + ' data-decision-choice="' + escapeHtml(choice) + '">' +
+        escapeHtml(choice) + (index ? '' : '（推荐）') + '</button>'
+    ).join('') : '';
+    return conversation || reply ? '<div class="decision-actions">' + options + reply + conversation + '</div>' : '';
   };
 }

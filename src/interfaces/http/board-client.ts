@@ -1,6 +1,9 @@
+import { decisionContent } from "../../domain/slack-decision.js";
+import { createBoardMarkdown, markedBrowser } from "./board-markdown.js";
 import { createDecisionReplyController } from "./decision-reply-controller.js";
 import { createDecisionReplyPresenter } from "./decision-reply-presenter.js";
 import { createMilestonePresenter } from "./milestone-presenter.js";
+import { createInspectionView } from "./inspection-view.js";
 import { createModelRoutingForm } from "./model-routing-form.js";
 import { createRealtimeWatchCoordinator } from "./board-realtime-client.js";
 import { createExecutionActivityRenderer } from "./execution-activity-renderer.js";
@@ -32,6 +35,7 @@ export function renderBoardClient(accessToken: string): string {
   const decisionReplyController = createDecisionReplyController.toString();
   const decisionReplyPresenter = createDecisionReplyPresenter.toString();
   return `<script>
+    ${markedBrowser}
     const TOKEN = ${token};
     const boardLayout = ${layout};
     const columns = boardLayout.columns;
@@ -41,6 +45,7 @@ export function renderBoardClient(accessToken: string): string {
       waiting_for_input: "等待决定",
       waiting_for_resume: "计划等待",
       blocked: "已阻塞", cancelled: "已取消", backlog: "待安排", working: "工作中",
+      investigating: "调查中", investigate: "调查", no_action: "无需处理", repair_authorized: "已同意修复",
       reviewing: "审查中", integrating: "合入中", done: "已完成",
       waiting_for_integration: "等待合入",
       running: "自动推进", paused: "已暂停", work: "工作", review: "审查",
@@ -71,7 +76,10 @@ export function renderBoardClient(accessToken: string): string {
     let selectedProjectId = workspaceParams.get("project");
     let selectedTaskId = workspaceParams.get("task");
     let selectedMilestoneId = workspaceParams.get("scope") || "all";
-    let workspaceTab = workspaceParams.get("tab") === "milestones" ? "milestones" : "tasks";
+    let workspaceTab = ["milestones","inspections"].includes(workspaceParams.get("tab")) ? workspaceParams.get("tab") : "tasks";
+    let inspectionDate = workspaceParams.get("date");
+    let inspectionItem = workspaceParams.get("item");
+    let inspectionExpanded = false;
     let openedMilestoneId = workspaceParams.get("milestone");
     let milestoneStatusFilter = ["active", "done"].includes(workspaceParams.get("status")) ? workspaceParams.get("status") : "all";
     let detailReturnFocus = null;
@@ -148,31 +156,58 @@ export function renderBoardClient(accessToken: string): string {
     const createDecisionReplyController = ${decisionReplyController};
     const createDecisionReplyPresenter = ${decisionReplyPresenter};
     const decisionActions = createDecisionReplyPresenter(escapeHtml);
+    const parseDecision = ${decisionContent.toString()};
+    const renderMarkdown = (${createBoardMarkdown.toString()})(marked.Marked, escapeHtml);
+    function renderDecision(question, target, threadId) {
+      const { body, options } = parseDecision(question);
+      return '<section class="task-decision" aria-label="待你决定">'+
+        '<div class="markdown-body">'+renderMarkdown(target ? body : question)+'</div>'+
+        decisionActions(target, body, threadId, "打开 Codex 对话", options)+
+        '</section>';
+    }
+
     let replyNoticeTimer = null;
     let replyReturnTarget = null;
+    function replyNotice(message, error = false) {
+      const notice = document.getElementById("decision-reply-notice");
+      notice.textContent = message;
+      notice.classList.toggle("error", error);
+      window.clearTimeout(replyNoticeTimer);
+      replyNoticeTimer = window.setTimeout(() => { notice.textContent = ""; }, error ? 8000 : 4000);
+    }
     const replyDialog = document.getElementById("decision-reply-dialog");
     const decisionReply = createDecisionReplyController({
       dialog: replyDialog,
       message: document.getElementById("decision-reply-message"),
-      question: document.getElementById("decision-reply-context"),
+      showQuestion: question => { document.getElementById("decision-reply-context").innerHTML = renderMarkdown(question); },
       status: document.getElementById("decision-reply-error"),
       submit: document.getElementById("decision-reply-send"),
       cancel: document.getElementById("decision-reply-cancel"),
       close: document.getElementById("decision-reply-close"),
       send: payload => command("decision.reply", payload),
       onSent: () => {
-        const notice = document.getElementById("decision-reply-notice");
-        notice.textContent = "回复已发送";
-        window.clearTimeout(replyNoticeTimer);
-        replyNoticeTimer = window.setTimeout(() => { notice.textContent = ""; }, 4000);
+        replyNotice("回复已发送");
         void refreshCurrentTaskAndProject();
       }
     });
-    document.addEventListener("click", event => {
+    document.addEventListener("click", async event => {
       const button = event.target.closest("[data-decision-reply]");
       if (!button) return;
+      const target = JSON.parse(button.dataset.decisionReply);
+      if (button.dataset.decisionChoice) {
+        const buttons = button.closest(".decision-actions").querySelectorAll("button");
+        buttons.forEach(item => { item.disabled = true; });
+        try {
+          await decisionReply.choose(target, button.dataset.decisionChoice);
+        } catch (error) {
+          replyNotice(error.message || "发送失败，请稍后重试。", true);
+        } finally {
+          buttons.forEach(item => { item.disabled = false; });
+        }
+        return;
+      }
       replyReturnTarget = button.dataset.decisionReply;
-      decisionReply.open(JSON.parse(button.dataset.decisionReply), button.dataset.decisionQuestion);
+      decisionReply.open(target, button.dataset.decisionQuestion);
     });
     document.getElementById("decision-reply-form").addEventListener("submit", event => {
       event.preventDefault();
@@ -181,7 +216,7 @@ export function renderBoardClient(accessToken: string): string {
     document.getElementById("decision-reply-cancel").onclick = decisionReply.close;
     document.getElementById("decision-reply-close").onclick = decisionReply.close;
     replyDialog.addEventListener("close", () => {
-      const original = Array.from(document.querySelectorAll("[data-decision-reply]"))
+      const original = Array.from(document.querySelectorAll("[data-decision-question]"))
         .find(button => button.dataset.decisionReply === replyReturnTarget);
       const fallback = document.getElementById("close-detail") || document.querySelector("[data-project-info], .eyebrow-link");
       (original || fallback)?.focus({ preventScroll: true });
@@ -641,6 +676,10 @@ export function renderBoardClient(accessToken: string): string {
       const params = new URLSearchParams();
       if (selectedProjectId) params.set("project", selectedProjectId);
       if (workspaceTab !== "tasks") params.set("tab", workspaceTab);
+      if (workspaceTab === "inspections") {
+        if (inspectionDate) params.set("date", inspectionDate);
+        if (inspectionItem) params.set("item", inspectionItem);
+      }
       if (selectedMilestoneId !== "all") params.set("scope", selectedMilestoneId);
       if (milestoneStatusFilter !== "all") params.set("status", milestoneStatusFilter);
       if (openedMilestoneId) params.set("milestone", openedMilestoneId);
@@ -660,6 +699,8 @@ export function renderBoardClient(accessToken: string): string {
       selectedMilestoneId = "all";
       openedMilestoneId = null;
       workspaceTab = "tasks";
+      inspectionDate = inspectionItem = null;
+      inspectionExpanded = false;
       milestoneStatusFilter = "all";
       detailReturnFocus = null;
     }
@@ -866,8 +907,71 @@ export function renderBoardClient(accessToken: string): string {
       return selectedMilestoneId;
     }
 
+    const inspectionView = (${createInspectionView.toString()})(escapeHtml, label, renderMarkdown, renderDecision);
+
+    async function loadInspections(host, projectId, tasks, previous) {
+      const date = inspectionDate;
+      try {
+        const data = await api("/api/projects/"+encodeURIComponent(projectId)+"/inspections"+
+          (date ? "?date="+encodeURIComponent(date) : ""));
+        if (!host.isConnected || date !== inspectionDate) return;
+        const show = async (focus = false) => {
+          const scroll = focus ? null : previous;
+          const navLeft = host.querySelector("nav")?.scrollLeft ?? scroll?.navLeft ?? 0;
+          const { html, id } = inspectionView.day(data.dates, data.report, tasks, inspectionItem, inspectionExpanded);
+          const sameItem = scroll && id === scroll.id && data.report?.date === scroll.date;
+          inspectionItem = id;
+          updateWorkspaceLocation();
+          host.innerHTML = html;
+          const picker = host.querySelector("[data-inspection-date]");
+          if (picker) picker.onchange = () => {
+            inspectionDate = picker.value === data.dates[0] ? null : picker.value;
+            inspectionItem = null;
+            inspectionExpanded = false;
+            renderWorkspace();
+          };
+          if (!id) {
+            if (sameItem) host.scrollTop = scroll.top;
+            return;
+          }
+          const report = host.querySelector(".inspection-summary");
+          report.ontoggle = () => { if (report.isConnected) inspectionExpanded = report.open; };
+          const list = host.querySelector("nav");
+          list.scrollLeft = navLeft;
+          host.querySelectorAll("[data-inspection-item]").forEach(button => {
+            if (button.dataset.inspectionItem === id && (focus || !sameItem)) {
+              if (focus) button.focus({ preventScroll: true });
+              list.scrollLeft += button.getBoundingClientRect().left - list.getBoundingClientRect().left;
+            }
+            button.onclick = () => {
+              inspectionItem = button.dataset.inspectionItem;
+              void show(true);
+            };
+          });
+          const reader = host.querySelector(".inspection-reading");
+          try {
+            const detail = await api("/api/tasks/"+encodeURIComponent(id));
+            if (!reader.isConnected) return;
+            reader.innerHTML = inspectionView.reading(detail);
+            if (sameItem) {
+              const source = reader.querySelector("details");
+              if (source) source.open = scroll.sourceOpen;
+              host.scrollTop = scroll.top;
+            }
+            reader.querySelector("[data-inspection-detail]").onclick = () => { void openTask(id); };
+            if (focus && window.matchMedia("(max-width: 760px)").matches) reader.scrollIntoView({block:"start"});
+          } catch (error) {
+            reader.textContent = "读取任务失败，"+error.message;
+          }
+        };
+        await show();
+      } catch (error) {
+        host.textContent = "读取巡检报告失败，"+error.message;
+      }
+    }
+
     function workspaceTabs() {
-      return '<nav class="workspace-tabs" aria-label="项目视图">'+[["tasks", "任务"], ["milestones", "里程碑"]].map(([key, title]) =>
+      return '<nav class="workspace-tabs" aria-label="项目视图">'+[["tasks", "任务"], ["inspections", "巡检"], ["milestones", "里程碑"]].map(([key, title]) =>
         '<button type="button" data-workspace-tab="'+key+'" aria-current="'+(workspaceTab === key ? 'page' : 'false')+'">'+title+'</button>'
       ).join("")+'</nav>';
     }
@@ -889,6 +993,7 @@ export function renderBoardClient(accessToken: string): string {
     }
 
     function workspaceContent(tasks, milestones, taskFilter) {
+      if (workspaceTab === "inspections") return '<section class="inspection" aria-label="每日巡检"></section>';
       if (workspaceTab === "milestones") return milestoneView.list(milestones, milestoneStatusFilter);
       const visibleTasks = milestoneView.filterTasks(tasks, taskFilter);
       return milestoneView.activeFilters(milestones, taskFilter)+renderTaskBoard(visibleTasks, columns);
@@ -906,7 +1011,7 @@ export function renderBoardClient(accessToken: string): string {
       const taskFilter = currentMilestoneFilter(milestones);
       if (openedMilestoneId && !milestones.some(item => item.id === openedMilestoneId)) openedMilestoneId = null;
       updateWorkspaceLocation();
-      const active = tasks.filter(task => ["working", "reviewing", "integrating"].includes(task.status)).length;
+      const active = tasks.filter(task => ["investigating", "working", "reviewing", "integrating"].includes(task.status)).length;
       const waiting = tasks.filter(task => ["waiting_for_input", "blocked"].includes(task.status)).length;
       const done = tasks.filter(task => task.status === "done").length;
       const terminal = project.status === "cancelled";
@@ -927,6 +1032,14 @@ export function renderBoardClient(accessToken: string): string {
         : attentionCopy
         ? '<div class="planning-notice '+escapeHtml(attention.kind)+'"><b>'+escapeHtml(attention.kind === "decision_requested" ? "请求决定" : "项目阻塞")+'</b><span title="'+escapeHtml(attentionCopy)+'">'+escapeHtml(attentionCopy)+'</span><a href="/projects/'+encodeURIComponent(project.id)+'#attention">查看详情</a>'+(attention.decisionReply ? decisionActions(attention.decisionReply, attentionCopy, null) : '')+'</div>'
         : '';
+      const inspection = host.querySelector(".inspection");
+      const previous = inspection && {
+        id: inspection.querySelector('[data-inspection-item][aria-pressed=true]')?.dataset.inspectionItem ?? null,
+        date: inspection.querySelector("[data-inspection-date]")?.value,
+        top: inspection.scrollTop,
+        sourceOpen: inspection.querySelector(".inspection-reading details")?.open ?? false,
+        navLeft: inspection.querySelector("nav")?.scrollLeft
+      };
       host.innerHTML =
         '<header class="workspace-header">'+
           '<div class="workspace-topline">'+
@@ -942,6 +1055,7 @@ export function renderBoardClient(accessToken: string): string {
         workspaceTabs()+workspaceContent(tasks, milestones, taskFilter);
 
       bindWorkspaceNavigation(host);
+      if (workspaceTab === "inspections") void loadInspections(host.querySelector(".inspection"), project.id, tasks, previous);
       document.getElementById("mobile-projects").onclick = () => document.body.classList.add("nav-open");
       host.querySelectorAll("[data-project-action]").forEach(button => {
         button.onclick = async () => {
@@ -1257,17 +1371,6 @@ export function renderBoardClient(accessToken: string): string {
       }
     }
 
-    function renderMarkdown(markdown) {
-      return String(markdown || "").split("\\n").map(line => {
-        const value = escapeHtml(line);
-        if (line.startsWith("### ")) return '<h3>'+escapeHtml(line.slice(4))+'</h3>';
-        if (line.startsWith("## ")) return '<h2>'+escapeHtml(line.slice(3))+'</h2>';
-        if (line.startsWith("# ")) return '<h1>'+escapeHtml(line.slice(2))+'</h1>';
-        if (line.startsWith("- ")) return '<div class="markdown-list-item">'+escapeHtml(line.slice(2))+'</div>';
-        return line.trim() ? '<p>'+value+'</p>' : '<div class="markdown-space"></div>';
-      }).join("");
-    }
-
     function clearTaskDetail() {
       const hadSelectedTask = Boolean(selectedTaskId);
       taskActivityHistory.close();
@@ -1331,6 +1434,9 @@ export function renderBoardClient(accessToken: string): string {
         return;
       }
       const { task, activities, currentDecisionRequest, taskDocumentContent, taskDocumentError } = taskDetail;
+      const decision = currentDecisionRequest?.evidence?.question
+        ? renderDecision(currentDecisionRequest.evidence.question, taskDetail.decisionReply, currentDecisionRequest.threadId ?? task.currentExecution?.threadId)
+        : '';
       document.body.classList.add("detail-open");
       detail.setAttribute("aria-hidden", "false");
       detail.setAttribute("aria-label", "任务详情");
@@ -1354,7 +1460,7 @@ export function renderBoardClient(accessToken: string): string {
       const integrationWait = task.integrationWait
         ? '<section class="integration-wait-card"><p>'+escapeHtml(task.integrationWait.message)+'</p></section>'
         : '';
-      const currentConversation = task.currentExecution
+      const currentConversation = task.currentExecution && !decision
         ? '<section class="current-conversation" aria-label="当前执行">'+
             '<div class="current-conversation-copy"><b>'+escapeHtml(label(task.currentExecution.action))+'</b><i aria-hidden="true">·</i><span>'+escapeHtml(label(task.currentExecution.status))+'</span></div>'+
             (task.currentExecution.threadId ? '<a class="current-conversation-link" href="codex://threads/'+escapeHtml(task.currentExecution.threadId)+'">'+(task.currentExecution.status === "waiting_for_input" ? "前往回复" : "打开对话")+' ↗</a>' : '')+
@@ -1371,18 +1477,20 @@ export function renderBoardClient(accessToken: string): string {
         '<div class="detail-body">'+
           '<div class="task-status-row"><div class="detail-status"><span></span>'+escapeHtml(label(task.displayStatus))+'</div>'+(controls ? '<div class="task-status-actions">'+controls+'</div>' : '')+'</div>'+
           (controls ? '<p class="task-action-status" role="status" aria-live="polite"></p>' : '')+
-          '<div class="task-id-row"><code title="'+escapeHtml(task.id)+'">'+escapeHtml(task.id)+'</code><button class="copy-id-button" type="button" data-copy-task-id aria-label="复制任务 ID" aria-live="polite">复制 ID</button></div>'+
-          '<h2>'+escapeHtml(task.title)+'</h2>'+taskDefinition+
+          '<h2>'+escapeHtml(task.title)+'</h2>'+decision+taskDefinition+
           (task.milestoneWait ? '<section class="milestone-task-wait"><b>等待前置结果</b><p>'+escapeHtml(task.milestoneWait.summary)+'</p>'+decisionActions(task.milestoneWait.decisionReply, task.milestoneWait.summary, task.milestoneWait.threadId, "打开里程碑对话")+'</section>' : '')+
           cancellation+scheduledResume+integrationWait+currentConversation+
           (task.taskDocumentPath ? '' : '<section class="detail-section"><h3>验收标准 <span>'+acceptanceCriteria.length+'</span></h3>'+criteria+'</section>')+
           '<section class="detail-section activity-section"><h3>进展记录 <span>'+activities.length+'</span></h3>'+activityTimeline+'</section>'+
-          '<section class="detail-section"><h3>执行信息</h3><dl class="detail-meta"><dt>当前阶段</dt><dd>'+escapeHtml(label(task.executionStatus === "retry_scheduled" ? task.executionStatus : task.displayStatus))+'</dd>'+
+          '<section class="detail-section"><h3>执行信息</h3>'+
+            '<div class="task-id-row"><code title="'+escapeHtml(task.id)+'">'+escapeHtml(task.id)+'</code><button class="copy-id-button" type="button" data-copy-task-id aria-label="复制任务 ID" aria-live="polite">复制 ID</button></div>'+
+            '<dl class="detail-meta"><dt>当前阶段</dt><dd>'+escapeHtml(label(task.executionStatus === "retry_scheduled" ? task.executionStatus : task.displayStatus))+'</dd>'+
             (task.modelRouting ? '<dt>当前模型</dt><dd>'+escapeHtml(task.modelRouting.model)+' · '+escapeHtml(label(task.modelRouting.route))+'</dd>'+(task.modelRouting.circuitBreaker ? '<dt>主模型熔断</dt><dd>'+escapeHtml(label(task.modelRouting.circuitBreaker.state))+(task.modelRouting.circuitBreaker.primaryProbeAt ? ' · '+escapeHtml(formatTime(task.modelRouting.circuitBreaker.primaryProbeAt)) : '')+'</dd>' : '')+'<dt>重试次数</dt><dd>'+task.modelRouting.retryCount+(task.modelRouting.nextRetryAt ? ' · '+escapeHtml(formatTime(task.modelRouting.nextRetryAt)) : '')+'</dd>' : '')+
             '<dt>审查次数</dt><dd>'+task.reviewCount+'</dd><dt>创建时间</dt><dd>'+escapeHtml(formatTime(task.createdAt))+'</dd><dt>更新时间</dt><dd>'+escapeHtml(formatTime(task.updatedAt))+'</dd></dl></section>'+
         '</div>';
       if (shouldScrollTaskDetailToLatest) {
-        host.querySelector("[data-latest-activity]")?.scrollIntoView({ block: "end", inline: "nearest" });
+        if (decision) host.scrollTop = 0;
+        else host.querySelector("[data-latest-activity]")?.scrollIntoView({ block: "end", inline: "nearest" });
         shouldScrollTaskDetailToLatest = false;
       }
       bindActivityHistory(host, task.id, activities, currentDecisionRequest?.id);
@@ -1488,8 +1596,8 @@ export function renderBoardClient(accessToken: string): string {
         ["审查基线", evidence.reviewedMainCommit],
         ["合入提交", evidence.mergedCommit]
       ].filter(([, value]) => value);
-      const question = evidence.question
-        ? '<div class="activity-question '+(isCurrentDecision ? "current" : "historical")+'"><b>'+(isCurrentDecision ? "当前需要决定" : "历史决定请求")+'</b><p>'+escapeHtml(evidence.question)+'</p>'+(isCurrentDecision && activity.threadId ? decisionActions(taskDetail.decisionReply, evidence.question, activity.threadId) : '<small>'+(isCurrentDecision ? "当前执行未关联 Codex 对话。" : "此问题保留为历史活动。")+'</small>')+'</div>'
+      const question = evidence.question && !isCurrentDecision
+        ? '<div class="activity-question historical"><b>历史决定请求</b><div class="markdown-body">'+renderMarkdown(evidence.question)+'</div></div>'
         : '';
       const findings = evidence.findings?.length
         ? '<div class="activity-evidence-block"><b>审查发现</b><ul>'+evidence.findings.map(finding => '<li>'+escapeHtml(finding)+'</li>').join("")+'</ul></div>'
@@ -1504,7 +1612,7 @@ export function renderBoardClient(accessToken: string): string {
       const conversation = activity.threadId
         ? '<a class="activity-conversation-link" data-activity-thread href="codex://threads/'+escapeHtml(activity.threadId)+'">打开对话 <span>↗</span></a>'
         : '';
-      return '<li class="activity-item '+escapeHtml(activity.type)+'" data-activity-entry="'+escapeHtml(activity.id)+'" tabindex="-1" '+(index === all.length - 1 ? 'data-latest-activity' : '')+'><span class="activity-node"></span><article class="activity-card"><header><b>'+escapeHtml(label(activity.type))+'</b><div class="activity-card-actions">'+conversation+'<time>'+escapeHtml(formatTime(activity.occurredAt))+'</time></div></header><p class="activity-summary">'+escapeHtml(activity.summary)+'</p>'+(hasEvidence ? '<div class="activity-evidence">'+question+findings+tests+git+'</div>' : '')+'</article></li>';
+      return '<li class="activity-item '+escapeHtml(activity.type)+'" data-activity-entry="'+escapeHtml(activity.id)+'" tabindex="-1" '+(index === all.length - 1 ? 'data-latest-activity' : '')+'><span class="activity-node"></span><article class="activity-card"><header><b>'+escapeHtml(label(activity.type))+'</b><div class="activity-card-actions">'+conversation+'<time>'+escapeHtml(formatTime(activity.occurredAt))+'</time></div></header><div class="activity-summary markdown-body">'+renderMarkdown(activity.summary)+'</div>'+(hasEvidence ? '<div class="activity-evidence">'+question+findings+tests+git+'</div>' : '')+'</article></li>';
     }
 
     function setCurrentActivity(taskId, activity) {

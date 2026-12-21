@@ -113,6 +113,43 @@ function client(search: string, snapshot = archived, pathname = "/") {
 }
 
 describe("workspace navigation", () => {
+  it("leads with the active decision and offers only its explicit choices", () => {
+    const page = client("?project=archived&task=task");
+    const question = "订单未同步，详见[原始记录](https://example.org/order)。\n\n**要修复吗？**\n\n- 提交 MR（推荐）\n- 暂缓";
+    const request = {
+      id: "current", type: "decision_requested", threadId: "work-thread",
+      summary: "调查结束", evidence: { question },
+    };
+    page.run(`taskDetail = ${JSON.stringify({
+      task: { ...task, status: "waiting_for_input", taskDocumentPath: "docs/tasks/order.md" },
+      taskDocumentContent: "任务登记原文",
+      currentDecisionRequest: request,
+      decisionReply: { scope: "task", id: task.id, reportOpportunityId: "current-report" },
+      activities: [{ ...request, id: "past", evidence: { question: "要发布吗？\n\n- 发布（推荐）\n- 等待" } }, request],
+    })}; renderTaskDetail();`);
+
+    const content = page.element("task-detail-content").innerHTML;
+    expect(content).toContain("<strong>要修复吗？</strong>");
+    expect(content).toContain('href="https://example.org/order"');
+    expect(content.indexOf("订单未同步")).toBeLessThan(content.indexOf("任务登记原文"));
+    expect(content.match(/<p>订单未同步/g)).toHaveLength(1);
+    expect(content.match(/data-decision-choice=/g)).toHaveLength(2);
+    expect(content).toContain('data-decision-choice="提交 MR"');
+    expect(content).toContain("其他意见");
+    expect(content).toContain('href="codex://threads/work-thread"');
+    expect(content).not.toContain('data-decision-choice="发布"');
+  });
+
+  it("keeps ordinary evidence readable and rejects raw HTML, image loads and unsafe links", () => {
+    const page = client("");
+    const evidence = "发生了什么？\n\n- 1 次失败\n- 2 次重试\n\n<img onerror=alert(1)>\n\n[异常链接](javascript:alert(1)) ![外部图片](https://example.org/pixel)\n\nhttps://example.org/mr/12";
+    const content = page.run(`renderDecision(${JSON.stringify(evidence)}, { scope: "task", id: "task", reportOpportunityId: "op" }, "thread")`);
+    expect(content).toContain('<li>1 次失败</li>');
+    expect(content).toContain('href="https://example.org/mr/12"');
+    expect(content).toContain("在此回复");
+    expect(content).not.toMatch(/<img|href="javascript:|data-decision-choice/);
+  });
+
   it("shows the current task document without legacy description or acceptance fields", () => {
     const page = client("?project=archived&task=task");
     const documentedTask = {
@@ -165,7 +202,7 @@ describe("workspace navigation", () => {
     const content = page.element("task-detail-content").innerHTML;
     expect(content).toContain("显示 Hello World");
     expect(content).toContain("验收标准");
-    const statusRow = content.slice(content.indexOf('class="task-status-row"'), content.indexOf('class="task-id-row"'));
+    const statusRow = content.slice(content.indexOf('class="task-status-row"'), content.indexOf('<h2>'));
     for (const selector of ["data-retry", "data-cancel-task"]) {
       if (buttons.some(button => button === selector)) expect(statusRow).toContain(selector);
       else expect(content).not.toContain(selector);

@@ -17,6 +17,7 @@ import type {
   CreateProjectInput,
   Project,
   ProjectSnapshot,
+  InspectionReport,
   Task,
   TaskActivity,
   CreateTaskInput,
@@ -104,10 +105,11 @@ export class ProjectStore {
         : { taskDocumentPath: task.taskDocumentPath }),
       ...(task.milestoneId ? { milestoneId: task.milestoneId } : {}),
       ...(task.origin ? { origin: task.origin } : {}),
-      ...(task.source ? { source: task.source, replyTarget: task.replyTarget! } : {}),
+      ...(task.source ? { source: task.source } : {}),
+      ...(task.replyTarget ? { replyTarget: task.replyTarget } : {}),
       order: task.order ?? index + 1,
       status: "backlog",
-      requestedAction: null,
+      requestedAction: task.source?.kind === "inspection" ? "investigate" : null,
       createdAt: now,
       updatedAt: now,
     }));
@@ -278,10 +280,11 @@ export class ProjectStore {
         : { taskDocumentPath: input.taskDocumentPath }),
       ...(input.milestoneId ? { milestoneId: input.milestoneId } : {}),
       ...(input.origin ? { origin: input.origin } : {}),
-      ...(input.source ? { source: input.source, replyTarget: input.replyTarget! } : {}),
+      ...(input.source ? { source: input.source } : {}),
+      ...(input.replyTarget ? { replyTarget: input.replyTarget } : {}),
       order: input.order ?? firstOrder + index,
       status: "backlog",
-      requestedAction: null,
+      requestedAction: input.source?.kind === "inspection" ? "investigate" : null,
       createdAt: now,
       updatedAt: now,
     }));
@@ -432,6 +435,21 @@ export class ProjectStore {
           left.occurredAt.localeCompare(right.occurredAt) ||
           left.id.localeCompare(right.id),
       );
+  }
+
+  async listInspections(projectId: string): Promise<InspectionReport[]> {
+    const events = await this.readEvents(projectId);
+    const reports = new Map<string, InspectionReport>();
+    for (const event of events) {
+      if (event.type !== "project.inspection_recorded") continue;
+      const { date, markdown, taskIds } = event.data ?? {};
+      if (typeof date !== "string" || typeof markdown !== "string" ||
+        !Array.isArray(taskIds) || !taskIds.every((id) => typeof id === "string")) {
+        throw new Error("Invalid inspection report for " + projectId);
+      }
+      reports.set(date, { date, markdown, taskIds });
+    }
+    return [...reports.values()].sort((a, b) => b.date.localeCompare(a.date));
   }
 
   async listProjectEvents(projectId: string): Promise<CodriveEvent[]> {

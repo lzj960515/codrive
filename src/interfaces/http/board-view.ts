@@ -43,6 +43,7 @@ export function createBoardView(
       tasks: tasks.map((task) => ({
         ...taskMilestoneView(task, milestonesById, milestoneActivities, project),
         id: task.id,
+        noAction: task.source?.kind === "inspection" && task.status === "done" && !task.workActivityId,
         title: task.title,
         taskDocumentPath: task.taskDocumentPath ?? null,
         description: task.description,
@@ -161,7 +162,7 @@ function projectDisplayStatus(
   if (projectStatus !== "active") return projectStatus;
   const activeTasks = tasks.some(
     ({ status, currentExecution }) =>
-      ["working", "reviewing", "integrating"].includes(
+      ["investigating", "working", "reviewing", "integrating"].includes(
         status,
       ) &&
       currentExecution &&

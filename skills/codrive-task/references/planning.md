@@ -15,6 +15,8 @@ node <skill-directory>/scripts/codrive-task.mjs milestone-context <milestone-id>
 
 ## 项目任务选择 `select_tasks`
 
+`source.kind` 为 `inspection` 的任务已直接排入只读调查队列，无需再次选择。缺少修复授权或根因待查时，调查仍可开始。是否需要修复、如何取舍由该任务主会话核实并征询，无需在项目调度中重复提问。
+
 读取固定的 `planningRevision`、`availableTaskSlots`，检查全项目 backlog、活动任务、里程碑限制、已完成结果和当前代码。任务所属里程碑不同不代表必须串行；按真实前置结果选择，历史编号及排列顺序不构成依赖，用户明确的执行顺序仍是约束。
 
 - 有可独立开始的工作：`selected`，`taskIds` 唯一且不超过本轮容量。
@@ -57,7 +59,7 @@ node <skill-directory>/scripts/codrive-task.mjs milestone-report <milestone-id> 
 
 `plan` 只按需要包含：
 
-- `tasks`：新增普通任务，每项 `key` 在本报告内唯一，其他字段为 `title`、`taskDocumentPath`。提交报告前按[任务文档模板](../../codrive-work/references/task-document.md)在主项目仓库的 `docs/tasks/` 写好、读回每份文档，核对本任务的背景、问题、做法理由和验收场景。
+- `tasks`：新增普通任务，每项 `key` 在本报告内唯一，其他字段为 `title`、`taskDocumentPath`。提交报告前按[任务文档写法](../../codrive-work/references/task-document.md)在主项目仓库的 `docs/tasks/` 写好、读回每份文档，核对本任务的背景、问题、做法理由和验收场景。
 - `updates`：普通未开始任务登记信息的 `taskId`、`expectedUpdatedAt`、`changes`；已有路径文档的正文变化直接编辑原文件。
 - `cancellations`：已证实需要取消任务的 `taskId`、`expectedUpdatedAt`、`decisionBasis`、`reason`，沿用 `agent_decision | user_confirmed`。
 - `resolutions`：`sourceActivityIds`、`summary`，可附 `question`、`affectedTaskIds`、`waitForTaskIds`。任务引用使用现有 ID 或同一计划 `tasks[].key`，Codrive 在接受时统一转成新任务 ID。

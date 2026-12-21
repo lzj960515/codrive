@@ -49,7 +49,7 @@ export function startTaskExecution(
 
   const nextTask: Task = {
     ...task,
-    status: statusForAction(action),
+    status: statusForTaskAction(action),
     currentExecution: {
       attemptId,
       reportOpportunityId,
@@ -82,6 +82,16 @@ export function applyTaskReport(
     return suspendTaskForScheduledResume(task, report, now);
   }
   const transition = transitionForReport(execution.action, report.outcome);
+  if (report.outcome === "repair_authorized") {
+    // 用户在当前对话授权后直接继续，另开回合会与仍在执行的桌面端争用线程。
+    return {
+      ...task,
+      status: transition.status,
+      requestedAction: transition.action,
+      currentExecution: { ...execution, action: "work" },
+      updatedAt: now,
+    };
+  }
   const { currentExecution: _completedExecution, ...taskWithoutExecution } = task;
   const nextTask: Task = {
     ...taskWithoutExecution,
@@ -155,6 +165,13 @@ function validateReportArtifacts(
   now: string,
 ): void {
   validateScheduledBlocker(report, now);
+  if (
+    action === "investigate" &&
+    (report.workspacePath || report.candidateCommit || report.baseCommit ||
+      report.reviewedMainCommit || report.mergedCommit)
+  ) {
+    throw new InvalidTaskReportError("调查阶段仅报告调查结果，请在同意修复后再提交代码。");
+  }
   if (report.outcome === "needs_input") {
     requireReportFields(report, ["question"]);
   }
@@ -235,8 +252,10 @@ function requireReportFields(
   }
 }
 
-function statusForAction(action: TaskAction): TaskStatus {
+export function statusForTaskAction(action: TaskAction): TaskStatus {
   switch (action) {
+    case "investigate":
+      return "investigating";
     case "work":
       return "working";
     case "review":
@@ -254,6 +273,12 @@ function transitionForReport(
     return { status: "blocked", action };
   }
 
+  if (action === "investigate" && outcome === "no_action") {
+    return { status: "done", action: null };
+  }
+  if (action === "investigate" && outcome === "repair_authorized") {
+    return { status: "working", action: "work" };
+  }
   if (action === "work" && outcome === "completed") {
     return { status: "reviewing", action: "review" };
   }
@@ -273,7 +298,7 @@ function transitionForReport(
     return { status: "done", action: null };
   }
 
-  throw new Error(`Outcome ${outcome} is invalid for ${action}`);
+  throw new InvalidTaskReportError(`Outcome ${outcome} is invalid for ${action}`);
 }
 
 function requireWorkActivity(task: Task): string {

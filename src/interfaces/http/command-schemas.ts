@@ -49,6 +49,8 @@ const taskReportSchema = z.object({
   attemptId: z.string().min(1),
   reportOpportunityId: z.string().min(1),
   outcome: z.enum([
+    "no_action",
+    "repair_authorized",
     "completed",
     "approved",
     "changes_requested",
@@ -204,6 +206,15 @@ export const commandSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("project.register"), payload: projectInputSchema }),
   z.object({
+    type: z.literal("project.record_inspection"),
+    payload: z.object({
+      projectId: z.string().min(1),
+      date: z.iso.date(),
+      markdown: z.string().trim().min(1),
+      tasks: z.array(taskInputSchema.pick({ title: true, taskDocumentPath: true })),
+    }).strict(),
+  }),
+  z.object({
     type: z.literal("project.add_work"),
     payload: z.object({
       projectId: z.string().min(1),
@@ -256,6 +267,13 @@ export const commandSchema = z.discriminatedUnion("type", [
     payload: z.discriminatedUnion("action", [
       z.object({ taskId: z.string().min(1), action: z.literal("retry") }),
       z.object({ taskId: z.string().min(1), action: z.literal("continue") }),
+      z.object({
+        taskId: z.string().min(1),
+        action: z.literal("resume_integration"),
+        attemptId: z.string().min(1),
+        reportOpportunityId: z.string().min(1),
+        threadId: z.string().min(1),
+      }),
       z.object({
         taskId: z.string().min(1),
         action: z.literal("reschedule"),

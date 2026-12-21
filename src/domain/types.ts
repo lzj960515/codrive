@@ -188,6 +188,7 @@ export type ProjectExecution = PlanningExecution<ProjectAction, ProjectReport>;
 
 export type TaskStatus =
   | "backlog"
+  | "investigating"
   | "working"
   | "reviewing"
   | "integrating"
@@ -196,7 +197,7 @@ export type TaskStatus =
   | "done"
   | "cancelled";
 
-export type TaskAction = "work" | "review" | "integrate";
+export type TaskAction = "investigate" | "work" | "review" | "integrate";
 
 export type ExecutionStatus =
   | "pending"
@@ -246,6 +247,8 @@ export interface TaskExecutionIdentity {
 }
 
 export type TaskReportOutcome =
+  | "no_action"
+  | "repair_authorized"
   | "completed"
   | "approved"
   | "changes_requested"
@@ -273,6 +276,8 @@ export interface TaskReport {
 }
 
 export type TaskActivityType =
+  | "no_action"
+  | "repair_authorized"
   | "work_completed"
   | "review_approved"
   | "review_changes_requested"
@@ -419,7 +424,19 @@ export interface CreateProjectInput {
   milestones?: Omit<CreateMilestoneInput, "projectId">[];
 }
 
+export interface InspectionReport {
+  date: string;
+  markdown: string;
+  taskIds: string[];
+}
+
+export interface RecordInspectionInput extends Omit<InspectionReport, "taskIds"> {
+  projectId: string;
+  tasks: { title: string; taskDocumentPath: string }[];
+}
+
 export type CodriveCommand =
+  | { type: "project.record_inspection"; payload: RecordInspectionInput }
   | { type: "decision.reply"; payload: DecisionReplyInput }
   | { type: "milestone.create"; payload: CreateMilestoneInput }
   | {
@@ -465,6 +482,13 @@ export type CodriveCommand =
       payload:
         | { taskId: string; action: "retry" }
         | { taskId: string; action: "continue" }
+        | {
+            taskId: string;
+            action: "resume_integration";
+            attemptId: string;
+            reportOpportunityId: string;
+            threadId: string;
+          }
         | { taskId: string; action: "reschedule"; resumeAt: string }
         | {
             taskId: string;

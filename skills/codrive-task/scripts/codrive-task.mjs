@@ -24,6 +24,14 @@ if (command === "context" && args.length === 1) {
     activityId,
     reportOpportunityId: payload.reportOpportunityId,
   });
+} else if (command === "resume-integration" && args[0]) {
+  const [taskId, ...inputArgs] = args;
+  const { attemptId, reportOpportunityId } = parseJsonArgument(inputArgs, command);
+  const threadId = process.env.CODEX_THREAD_ID;
+  if (!threadId) fail("请在任务原 Codex 会话中接续合入。");
+  printSuccess(await sendCommand("task.control", {
+    action: "resume_integration", taskId, attemptId, reportOpportunityId, threadId,
+  }));
 } else if (command === "discovery" && args[0]) {
   const [id, ...inputArgs] = args;
   const payload = parseJsonArgument(inputArgs, "discovery");
@@ -53,7 +61,7 @@ if (command === "context" && args.length === 1) {
   });
 } else {
   fail(
-    "Usage: codrive-task <context|resolve|report|discovery|project-context|project-report|milestone-context|milestone-report> <id> [--cwd path | --json payload]",
+    "Usage: codrive-task <context|resolve|report|resume-integration|discovery|project-context|project-report|milestone-context|milestone-report> <id> [--cwd path | --json payload]",
   );
 }
 

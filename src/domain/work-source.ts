@@ -1,7 +1,7 @@
 import { WorkflowConflictError } from "./errors.js";
 
 export interface WorkSource {
-  kind: "slack" | "codex_native";
+  kind: "slack" | "codex_native" | "inspection";
   requestId: string;
 }
 
@@ -17,17 +17,23 @@ export interface WorkCommunication {
   replyTarget?: SlackReplyTarget;
 }
 
-/** 来源与回复位置一起保存，保证登记后的工作始终知道向哪里回报。 */
+/** 巡检在项目内交接。其余带来源的任务沿用 Slack 回执。 */
 export function assertWorkCommunication(input: WorkCommunication): void {
   if (input.source === undefined && input.replyTarget === undefined) return;
-  if (!isWorkSource(input.source) || !isSlackReplyTarget(input.replyTarget)) {
+  if (input.source?.kind === "inspection") {
+    if (!nonemptyString(input.source.requestId) || input.replyTarget !== undefined) {
+      throw new WorkflowConflictError("Inspection work requires a report identity and no Slack destination");
+    }
+    return;
+  }
+  if (!isSlackWorkSource(input.source) || !isSlackReplyTarget(input.replyTarget)) {
     throw new WorkflowConflictError(
       "A valid work source and Slack reply destination must be supplied together",
     );
   }
 }
 
-export function isWorkSource(value: unknown): value is WorkSource {
+export function isSlackWorkSource(value: unknown): value is WorkSource {
   if (!isRecord(value)) return false;
   return (value.kind === "slack" || value.kind === "codex_native") &&
     nonemptyString(value.requestId);

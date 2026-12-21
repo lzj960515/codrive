@@ -18,7 +18,7 @@ import {
   type SlackTransport,
 } from "../domain/slack.js";
 import type { SlackDeliveryRecord } from "../domain/slack-state.js";
-import { isSlackReplyTarget, isWorkSource, type SlackReplyTarget, type WorkSource } from "../domain/work-source.js";
+import { isSlackReplyTarget, isSlackWorkSource, type SlackReplyTarget, type WorkSource } from "../domain/work-source.js";
 import type { ConfigStore } from "../infrastructure/config-store.js";
 import type { ProjectStore } from "../infrastructure/project-store.js";
 import type { SlackStateStore } from "../infrastructure/slack-state-store.js";
@@ -159,7 +159,7 @@ export class SlackIntegration {
   }
 
   async report(input: SlackReportInput) {
-    if (!input.requestId.trim() || !isWorkSource(input.source) || input.source.requestId !== input.requestId) {
+    if (!input.requestId.trim() || !isSlackWorkSource(input.source) || input.source.requestId !== input.requestId) {
       throw new WorkflowConflictError("报告来源必须使用本次报告的请求身份。");
     }
     const id = `report:${input.requestId}`;

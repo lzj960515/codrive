@@ -5,35 +5,30 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const [command, projectId, ...args] = process.argv.slice(2);
-if (!projectId || !["show", "add", "milestone-create"].includes(command)) {
-  fail("Usage: codrive-work <show|add|milestone-create> <project-id>");
+const writes = {
+  add: "project.add_work",
+  inspection: "project.record_inspection",
+  "milestone-create": "milestone.create",
+};
+if (!projectId || (command !== "show" && !Object.hasOwn(writes, command))) {
+  fail("Usage: codrive-work <show|add|inspection|milestone-create> <project-id>");
 }
 if (command === "show") {
   if (args.length > 0) fail("Usage: codrive-work show <project-id>");
   print(await request(`/api/contexts/projects/${encodeURIComponent(projectId)}`));
 } else {
   const payload = parseJsonArgument(args, command);
-  if (command === "milestone-create") {
-    const result = await request("/api/commands", {
-      method: "POST",
-      body: JSON.stringify({ type: "milestone.create", payload: { ...payload, projectId } }),
-    });
-    print({ ok: true, result });
-  } else {
-    const productDocumentChange = await readProductDocumentChange(projectId, payload);
-    const result = await request("/api/commands", {
-      method: "POST",
-      body: JSON.stringify({
-        type: "project.add_work",
-        payload: { ...payload, projectId, ...(productDocumentChange ? { productDocumentChange } : {}) },
-      }),
-    });
-    print({ ok: true, result });
+  if (command === "add" && payload.productDocumentChange !== undefined) {
+    payload.productDocumentChange = await readProductDocumentChange(projectId, payload);
   }
+  const result = await request("/api/commands", {
+    method: "POST",
+    body: JSON.stringify({ type: writes[command], payload: { ...payload, projectId } }),
+  });
+  print({ ok: true, result });
 }
 
 async function readProductDocumentChange(projectId, payload) {
-  if (payload.productDocumentChange === undefined) return undefined;
   const change = payload.productDocumentChange;
   if (!change || typeof change !== "object" || Array.isArray(change)) {
     fail("productDocumentChange must be a JSON object");
