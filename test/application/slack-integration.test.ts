@@ -9,7 +9,7 @@ import type { CodexThreadStatusReader } from "../../src/application/codex-gatewa
 import { SlackIntegration } from "../../src/application/slack-integration.js";
 import { SystemSettingsService } from "../../src/application/system-settings-service.js";
 import { WorkflowEngine } from "../../src/application/workflow-engine.js";
-import type { SlackChannel, SlackConfigureInput, SlackIncomingMessage, SlackReplyStream, SlackTransport, SlackModelControls } from "../../src/domain/slack.js";
+import type { SlackChannel, SlackConfigureInput, SlackDecisionControls, SlackReplyStream, SlackTransport, SlackModelControls } from "../../src/domain/slack.js";
 import type { SlackReplyTarget, WorkSource } from "../../src/domain/work-source.js";
 import { ConfigStore } from "../../src/infrastructure/config-store.js";
 import { ProjectStore } from "../../src/infrastructure/project-store.js";
@@ -39,10 +39,14 @@ class TestSlack implements SlackTransport {
   sendCompletion: Promise<void> | null = null;
   stopped = false;
   models!: SlackModelControls;
+  decisions!: SlackDecisionControls;
+  markDecisionAnswered = vi.fn<SlackTransport["markDecisionAnswered"]>();
+  cardId?: string;
 
-  async start(_onMessage: (message: SlackIncomingMessage) => Promise<void>, models: SlackModelControls): Promise<void> {
+  async start(...args: Parameters<SlackTransport["start"]>): Promise<void> {
     if (this.connectionError) throw this.connectionError;
-    this.models = models;
+    this.models = args[1];
+    this.decisions = args[4];
   }
 
   async stop(): Promise<void> { this.stopped = true; }
@@ -71,10 +75,11 @@ class TestSlack implements SlackTransport {
   async downloadFiles() { return []; }
   async sendFile() { return { id: "F_upload", name: "result.txt" }; }
 
-  async sendMessage(target: SlackReplyTarget, markdown: string): Promise<{ messageTs: string }> {
+  async sendMessage(...[target, markdown, , cardId]: Parameters<SlackTransport["sendMessage"]>): Promise<{ messageTs: string }> {
     if (this.sendError) throw this.sendError;
     await this.sendCompletion;
     this.sent.push({ target, markdown });
+    if (cardId) this.cardId = cardId;
     return { messageTs: `200.${String(this.sent.length).padStart(6, "0")}` };
   }
 
@@ -98,6 +103,8 @@ describe("SlackIntegration", () => {
   let projects: ProjectStore;
   let state: SlackStateStore;
   let settings: SystemSettingsService;
+  let workflow: WorkflowEngine;
+  let dispatcher: RecordingTaskDispatcher;
   let slack: TestSlack;
   let integration: SlackIntegration;
   let errors: unknown[];
@@ -119,8 +126,9 @@ describe("SlackIntegration", () => {
       productDocument: "# 数据服务\n", tasks: [],
     });
     otherProjectId = other.project.id;
-    const workflow = new WorkflowEngine(
-      projects, new RecordingTaskDispatcher(), { maxConcurrentTasks: 4, models: testModels },
+    dispatcher = new RecordingTaskDispatcher();
+    workflow = new WorkflowEngine(
+      projects, dispatcher, { maxConcurrentTasks: 4, models: testModels },
       new TestRepositoryPathResolver(), new RecordingProjectExecutor(),
     );
     settings = new SystemSettingsService(configStore, workflow, { listModels: async () => [] });
@@ -137,7 +145,7 @@ describe("SlackIntegration", () => {
 
   function createIntegration() {
     return new SlackIntegration({
-      configStore, projects, settings, state, codex,
+      configStore, projects, settings, state, codex, workflow,
       localProjects: { read: async () => ({ available: true, projects: [] }) },
       createTransport: () => slack,
       onError: (error) => errors.push(error),
@@ -156,6 +164,74 @@ describe("SlackIntegration", () => {
     await integration.configure(credentials);
     await integration.bind({ projectId, channelId: "C_original" });
   }
+
+  async function inspectionCard() {
+    await connectAndBind();
+    const { source, replyTarget } = await integration.report(report());
+    const snapshot = await workflow.registerProject({
+      name: "博客", repositoryPath: join(directory, "blog"), defaultBranch: "main", productDocument: "# 博客\n",
+      tasks: [{ title: "修复链接", description: "旧文章返回 500", acceptanceCriteria: [], source, replyTarget }],
+    });
+    const id = snapshot.tasks[0]!.id;
+    const plan = snapshot.project.currentExecution!;
+    await workflow.submitProjectReport({
+      projectId: snapshot.project.id, attemptId: plan.attemptId, reportOpportunityId: plan.reportOpportunityId,
+      outcome: "selected", summary: "处理旧链接", taskIds: [id],
+    });
+    await workflow.completeProjectTurn(snapshot.project.id, plan.attemptId, plan.turnId!);
+    const turn = (await projects.findTask(id))!.task.currentExecution!;
+    const question = "是否合入 MR？\n\n- 合入 MR（推荐）\n- 暂不合入";
+    await workflow.submitReport({
+      taskId: id, attemptId: turn.attemptId, reportOpportunityId: turn.reportOpportunityId,
+      outcome: "needs_input", summary: "内部调查记录", question,
+    });
+    await workflow.completeTurn(id, turn.attemptId, turn.turnId!);
+    await vi.waitFor(() => expect(slack.cardId).toBeDefined());
+    const context = { teamId: "T_owner", channelId: "C_original", userId: "U_owner",
+      deliveryId: slack.cardId!, messageTs: "200.000002" };
+    expect(slack.sent[1]!.target).toEqual({ kind: "slack", teamId: "T_owner", channelId: "C_original" });
+    return { context, turn };
+  }
+
+  it("文字回复被接受后收起原决定卡，过期答复不会更新卡片", async () => {
+    const { context } = await inspectionCard();
+    const { decision } = (await state.getDelivery(context.deliveryId))!;
+    const server = createHttpServer({ store: projects, workflow, settingsService: settings, slack: integration, accessToken: "local" });
+    try {
+      const reply = () => server.inject({
+        method: "POST", url: "/api/commands", headers: { "x-codrive-token": "local" },
+        payload: { type: "decision.reply", payload: { ...decision, message: "先看一下预览" } },
+      });
+      expect((await reply()).statusCode).toBe(200);
+      await vi.waitFor(() => expect(slack.markDecisionAnswered).toHaveBeenCalledWith(
+        context.channelId, context.messageTs, slack.sent[1]!.markdown,
+      ));
+      expect((await reply()).statusCode).toBe(409);
+      expect(slack.markDecisionAnswered).toHaveBeenCalledTimes(1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it.each([
+    [{ optionIndex: 0 }, "合入 MR"],
+    [{ optionIndex: 1 }, "暂不合入"],
+    [{ text: "再看看旧文章的跳转" }, "再看看旧文章的跳转"],
+  ] as const)("routes a decision card answer to its original waiting turn only once: %j", async (answer, expected) => {
+    const { context, turn } = await inspectionCard();
+    const replies = vi.spyOn(dispatcher, "replyToDecision");
+    await slack.decisions.check(context);
+    await expect(slack.decisions.reply({ ...context, userId: "U_other" }, answer)).rejects.toThrow();
+    await expect(slack.decisions.reply({ ...context, messageTs: "200.000001" }, answer)).rejects.toThrow();
+    await expect(slack.decisions.reply({ ...context, channelId: "C_rebound" }, answer)).rejects.toThrow();
+    await expect(slack.decisions.reply(context, { optionIndex: 2 })).rejects.toThrow();
+    expect(replies).not.toHaveBeenCalled();
+    await slack.decisions.reply(context, answer);
+    expect(replies).toHaveBeenCalledWith(expect.anything(), turn.threadId, expected);
+    await expect(slack.decisions.check(context)).rejects.toThrow();
+    await expect(slack.decisions.reply(context, answer)).rejects.toThrow();
+    expect(replies).toHaveBeenCalledTimes(1);
+  });
 
   it("keeps a disabled installation configurable and exposes only credential-free status", async () => {
     await integration.start();

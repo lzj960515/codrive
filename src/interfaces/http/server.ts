@@ -54,7 +54,7 @@ export interface HttpServerDependencies {
     | SystemStatusEventSource
     | readonly SystemStatusEventSource[];
   // Slack 为可选集成，原本地看板和工作流可以独立装配。
-  slack?: Pick<SlackIntegration, "readStatus" | "listChannels" | "readLocalProjects" | "readContext" | "readProjectBinding" | "configure" | "bind" | "createProjectChannel" | "report" | "sendFile">;
+  slack?: Pick<SlackIntegration, "readStatus" | "listChannels" | "readLocalProjects" | "readContext" | "readProjectBinding" | "configure" | "bind" | "createProjectChannel" | "report" | "sendFile" | "markDecisionAnswered">;
   currentVersion?: string;
   accessToken: string;
   isReady?: () => boolean;
@@ -418,10 +418,12 @@ export function createHttpServer(
         { modelConfig: command.payload.modelConfig },
       );
     }
-    return dependencies.workflow.execute(
+    const result = await dependencies.workflow.execute(
       command as CodriveCommand,
       request.headers["x-codrive-source"] === "skill" ? "skill" : "http",
     );
+    if (command.type === "decision.reply") void dependencies.slack?.markDecisionAnswered(command.payload);
+    return result;
   });
 
   return server;

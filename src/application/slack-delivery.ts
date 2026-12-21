@@ -57,7 +57,9 @@ export class SlackDeliveryService {
 
     let response: { messageTs: string };
     try {
-      response = await this.transport.sendMessage(delivery.target, delivery.markdown, delivery.progress);
+      response = await this.transport.sendMessage(
+        delivery.target, delivery.markdown, delivery.progress, delivery.decision ? delivery.id : undefined,
+      );
     } catch (error) {
       const failed: SlackDeliveryRecord = {
         ...delivery,

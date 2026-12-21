@@ -82,7 +82,7 @@ describe("SlackDeliveryService", () => {
 
     const restarted = new SlackDeliveryService(new SlackStateStore(directory), { sendMessage }, "T_owner");
     const sent = await restarted.deliver(delivery);
-    expect(sendMessage).toHaveBeenLastCalledWith(delivery.target, delivery.markdown, progress);
+    expect(sendMessage).toHaveBeenLastCalledWith(delivery.target, delivery.markdown, progress, undefined);
     expect(sent.messageTs).toBe(progress.messageTs);
     expect(sent.sentAt).toEqual(expect.any(String));
     expect(sent).not.toHaveProperty("progress");
@@ -124,7 +124,7 @@ describe("SlackDeliveryService", () => {
     await new SlackDeliveryService(store, { sendMessage }, "T_owner").flushPending((error) => errors.push(error));
     expect(errors).toHaveLength(1);
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledWith(delivery.target, delivery.markdown, undefined);
+    expect(sendMessage).toHaveBeenCalledWith(delivery.target, delivery.markdown, undefined, undefined);
     expect(await store.getDelivery(old.id)).toEqual(old);
     expect(await store.getDelivery(delivery.id)).toMatchObject({ sentAt: expect.any(String) });
   });

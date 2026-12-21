@@ -1,7 +1,8 @@
 import { Lexer, Parser, type Token, type Tokens } from "marked";
-import type { RichTextBlock, TableBlock } from "@slack/types";
+import type { RichTextBlock, RichTextLink, RichTextText, TableBlock } from "@slack/types";
 
 import type { SlackFormattedMessage, SlackReportBlock } from "./formatting-types.js";
+import { sectionText, webLink } from "./section-text.js";
 
 const markdownCharacterLimit = 12_000;
 const messageBlockLimit = 50;
@@ -35,6 +36,12 @@ function isTableToken(token: Token): token is Tokens.Table {
 }
 
 function markdownParts(markdown: string): ReportPart[] {
+  if (/https?:\/\//i.test(markdown) && !markdown.includes("```")) {
+    const text = sectionText(markdown.trim());
+    if (text.length <= 3_000) {
+      return [{ block: { type: "section", text: { type: "mrkdwn", text, verbatim: true } }, text }];
+    }
+  }
   return splitText(markdown.trim(), markdownCharacterLimit).map((text) => ({
     block: { type: "markdown", text },
     text,
@@ -54,49 +61,60 @@ function tableParts(token: Tokens.Table): ReportPart[] {
   parser.textRenderer.html = () => "";
   parser.textRenderer.link = ({ href, tokens }) => cellLinkText(parser.parseInline(tokens, parser.textRenderer), href);
   parser.textRenderer.image = ({ href, text }) => cellLinkText(text, href);
-  const header = token.header.map((cell) => tableCellText(parser, cell));
-  const rows = token.rows.map((row) => row.map((cell) => tableCellText(parser, cell)));
-  const headerCells = header.map<RichTextBlock>((text) => ({
-    type: "rich_text",
-    elements: [{
-      type: "rich_text_section",
-      elements: [{ type: "text", text: text || " ", style: { bold: true } }],
-    }],
-  }));
+  const header = token.header.map((cell) => tableCell(parser, cell, true));
+  const rows = token.rows.map((row) => row.map((cell) => tableCell(parser, cell, false)));
   const parts: ReportPart[] = [];
   const bodyRowsPerTable = tableRowLimit - 1;
   for (let start = 0; start < Math.max(rows.length, 1); start += bodyRowsPerTable) {
     const body = rows.slice(start, start + bodyRowsPerTable);
     const block: TableBlock = {
       type: "table",
-      rows: [
-        headerCells,
-        ...body.map((row) => row.map((text) => ({ type: "raw_text" as const, text: text || " " }))),
-      ],
+      rows: [header, ...body].map((row) => row.map((cell) => cell.block)),
       column_settings: token.align.map((align) => ({
         ...(align ? { align } : {}),
         is_wrapped: true,
       })),
     };
-    parts.push({ block, text: [header, ...body].map((row) => row.join("\t")).join("\n") });
+    parts.push({ block, text: [header, ...body].map((row) => row.map((cell) => cell.text).join("\t")).join("\n") });
   }
   return parts;
+}
+
+function tableCell(parser: Parser, cell: Tokens.TableCell, header: boolean) {
+  const text = tableText(parser, cell.tokens).trim();
+  if (!header && !cell.tokens.some((token) => webLink(token))) {
+    return { text, block: { type: "raw_text" as const, text: text || " " } };
+  }
+  const elements: (RichTextText | RichTextLink)[] = [];
+  for (const token of cell.tokens) {
+    const web = webLink(token);
+    if (web) {
+      elements.push(web.link);
+      if (web.suffix) elements.push({ type: "text", text: web.suffix });
+    } else {
+      const value = tableText(parser, [token]);
+      if (value) elements.push({ type: "text", text: value });
+    }
+  }
+  if (!elements.length) elements.push({ type: "text", text: " " });
+  if (header) for (const element of elements) element.style = { bold: true };
+  const block: RichTextBlock = { type: "rich_text", elements: [{ type: "rich_text_section", elements }] };
+  return { text, block };
 }
 
 function cellLinkText(label: string, href: string): string {
   return label && label !== href ? `${label} (${href})` : href;
 }
 
-function tableCellText(parser: Parser, cell: Tokens.TableCell): string {
-  return parser.parseInline(cell.tokens, parser.textRenderer)
+function tableText(parser: Parser, tokens: Token[]): string {
+  return parser.parseInline(tokens, parser.textRenderer)
     .replace(/&nbsp;/gi, " ")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
     .replace(/&amp;/gi, "&")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/\s+/g, " ");
 }
 
 function groupMessages(parts: ReportPart[]): SlackFormattedMessage[] {

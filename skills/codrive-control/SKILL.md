@@ -74,7 +74,7 @@ node <skill-directory>/scripts/codrive-control.mjs slack-report <project-id> --j
 
 一次报告生成一个请求身份，在同次发送重试时复用。以进程退出码 `0`、`ok: true` 和 `result` 中的真实 `messageTs`、`source`、`replyTarget` 确认发送成功；再次请求同一报告时沿用返回的消息位置。
 
-巡检按本次要求执行检查，记录已观察到的操作、预期、实际结果与直接证据。发现异常后，先发送客观事实消息，拿到回执，再使用 `$codrive-work` 携带其中的 `source` 和 `replyTarget` 登记后续调查工作。原因调查、原因假设和修改代码属于开发阶段。普通报告发送后直接完成，不创建开发任务；发送失败时保留报告与请求身份，登记失败时复用已成功消息继续登记。
+巡检在本地保留操作、预期、实际结果与直接证据。向频道发一份简报，先说用户影响和是否需要行动，再列关键事实。链接使用带标题的 Markdown 网页链接。收到回执后，使用 `$codrive-work` 在同一次登记中将全部新调查任务关联到这份报告。普通结果回报告串，需要决定时服务单独发卡。无异常就结束。发送失败时保留报告与请求身份，登记失败时复用原回执和整批任务。
 
 用户发来的图片和文件会下载到本机，消息上下文给出文件名、类型与绝对路径。按任务需要用看图或文件工具读取。需要把生成的文件交给用户时，完成文件写入，再按上面的来源查询取得实际 `replyTarget`，将文件上传到原会话：
 
@@ -95,7 +95,7 @@ node <skill-directory>/scripts/codrive-control.mjs slack-send-file --json '<file
 
 Slack 内置 `/new` 在私信中开启新会话；频道的新根消息自然使用新会话。`/models` 列出当前可切换的主模型及当前、备用模型；`/model` 提供当前作用范围的模型选择，私信修改全局默认、绑定频道修改项目，下一回合生效。`/state` 查看作用范围、实际工作目录、模型、推理强度、权限和用量；频道内选择明确会话，或从消息菜单执行「查看 Codrive 状态」。缺少实际用量时显示暂无，窗口余量有数据时注明估算。
 
-当前任务或项目确实存在待决定问题时，原样使用服务返回的 `scope`、对象 `id` 和 `reportOpportunityId`：
+决定卡可直接点选或填写意见，服务把答复交给原会话。用户在讨论串用文字答复时，先用 `slack-context` 获取本次输入对应的 `pendingDecisions`。按问题上下文理解自然答复，原样使用服务返回的 `scope`、对象 `id` 和 `reportOpportunityId`。
 
 ```text
 node <skill-directory>/scripts/codrive-control.mjs reply-decision --json '{"scope":"task","id":"<task-id>","reportOpportunityId":"<current-opportunity-id>","message":"<用户答复>"}'

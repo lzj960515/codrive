@@ -17,11 +17,29 @@ describe("Slack report formatting", () => {
     expect(table?.type).toBe("table");
     if (table?.type !== "table") throw new Error("Expected native report table");
     expect(table.rows[1]).toEqual([
-      { type: "raw_text", text: "搜索 & 推荐 (https://example.com)" },
+      { type: "rich_text", elements: [{ type: "rich_text_section", elements: [
+        { type: "text", text: "搜索" }, { type: "text", text: " & " },
+        { type: "link", url: "https://example.com", text: "推荐" },
+      ] }] },
       { type: "raw_text", text: "120" },
     ]);
     expect(messages[0]!.text).toContain("昨日访问量");
     expect(messages[0]!.text).toContain("总计 120 次。");
+  });
+
+  it("使用 Slack 原生链接呈现报告中的 MR、外部页面和含查询参数的地址", () => {
+    const url = "https://gitlab.com/pietrastudio/web/pietra-landing-pages/-/merge_requests/439";
+    const [message] = buildSlackMessages(
+      `**已提交修复**\n\n${url}。请查看 [验证结果](https://example.com/test?ref=1&mode=2)。\n\n` +
+      `[相同 MR](${url}) 和 \`https://example.com/logs\`。不要通知 <!channel>。`,
+    );
+    const section = message!.blocks[0]!;
+    if (section.type !== "section") throw new Error("Expected Slack section");
+    expect(section.text).toMatchObject({ type: "mrkdwn", verbatim: true });
+    expect(section.text!.text).toContain(`<${url}|查看 MR !439>。请查看 <https://example.com/test?ref=1&amp;mode=2|验证结果>。`);
+    expect(section.text!.text.split(url)).toHaveLength(2);
+    expect(section.text!.text).toContain("<https://example.com/logs|example.com/logs>");
+    expect(section.text!.text).toContain("&lt;!channel&gt;");
   });
 
   it("preserves literal comparisons and code inside table cells", () => {

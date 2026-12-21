@@ -29,6 +29,7 @@ describe("SlackNotifications", () => {
   let projectId: string;
   let task: Task;
   let sendMessage: ReturnType<typeof vi.fn<SlackTransport["sendMessage"]>>;
+  let readTurnText: ReturnType<typeof vi.fn<(threadId: string, turnId: string) => Promise<string>>>;
   let errors: unknown[];
   let notifications: SlackNotifications;
 
@@ -51,6 +52,7 @@ describe("SlackNotifications", () => {
       projectBindings: [{ projectId, channelId: "C_rebound" }],
     } });
     state = new SlackStateStore(directory);
+    readTurnText = vi.fn<(threadId: string, turnId: string) => Promise<string>>().mockResolvedValue("");
     sendMessage = vi.fn<SlackTransport["sendMessage"]>().mockImplementation(async () => ({ messageTs: `200.${String(sendMessage.mock.calls.length).padStart(6, "0")}` }));
     errors = [];
     notifications = notifier();
@@ -63,23 +65,26 @@ describe("SlackNotifications", () => {
 
   function notifier() {
     return new SlackNotifications({
-      projects, configStore, state,
+      projects, configStore, state, codex: { readTurnText },
       deliveries: new SlackDeliveryService(state, { sendMessage }, "T_owner"),
       onError: (error) => errors.push(error),
     });
   }
 
-  async function saveReport(outcome: TaskReport["outcome"], status: Task["status"], summary: string, question?: string) {
+  async function saveReport(outcome: TaskReport["outcome"], status: Task["status"], summary: string, question?: string, workActivityId?: string) {
     const opportunity = `opportunity_${randomUUID()}`;
+    const action = workActivityId ? "review" : "work";
     const activity = createTaskReportActivity({
-      activityId: `activity_${randomUUID()}`, projectId, action: "work", occurredAt: now,
+      activityId: `activity_${randomUUID()}`, projectId, action, occurredAt: now,
+      ...(workActivityId ? { workActivityId } : {}),
       report: {
         taskId: task.id, attemptId: "attempt_work", reportOpportunityId: opportunity, outcome, summary,
         ...(question ? { question } : {}),
       },
     });
-    task = { ...task, status, requestedAction: null, currentExecution: {
-      attemptId: "attempt_work", action: "work", reportOpportunityId: opportunity,
+    task = { ...task, status, requestedAction: null, ...(workActivityId ? { workActivityId } : {}), currentExecution: {
+      attemptId: "attempt_work", action, reportOpportunityId: opportunity,
+      ...(workActivityId ? { workActivityId } : {}),
       status: status === "waiting_for_input" ? "waiting_for_input" : "completed",
       threadId: "thread_work", turnId: "turn_work", submittedActivityId: activity.id,
       startedAt: now, turnCompletedAt: now, modelRouting: testModelRouting(),
@@ -135,8 +140,100 @@ describe("SlackNotifications", () => {
     expect(await notifications.pendingDecisions(target)).toEqual([]);
   });
 
+  it("sends native decisions as separate cards using the exact final answer and keeps the daily thread for results", async () => {
+    task = { ...task, source: { kind: "codex_native", requestId: "daily-summary" } };
+    const answer = "**订单同步漏了 1 笔。**\n\n- SKU 长度超出限制。\n\n是否扩容？\n\n- 扩到 255 字符（推荐）\n- 保留现状";
+    readTurnText.mockResolvedValueOnce(answer).mockResolvedValueOnce("订单修复已合入，尚未发布。");
+    await saveReport("needs_input", "waiting_for_input", "大量排查记录。", "是否同意扩到 255 个字符并保留原值？");
+    await notifications.start();
+    const channel = { kind: "slack", teamId: target.teamId, channelId: target.channelId } as const;
+    expect(readTurnText).toHaveBeenCalledWith("thread_work", "turn_work");
+    expect(sendMessage.mock.calls[0]!.slice(0, 2)).toEqual([channel, `## 待你决定 · 恢复登录\n\n${answer}`]);
+    expect(await notifications.pendingDecisions(channel)).toEqual([]);
+    expect(await notifications.pendingDecisions(target)).toEqual([]);
+    const card = { ...channel, threadTs: "200.000001" };
+    expect(await notifications.pendingDecisions(card)).toEqual([expect.objectContaining({ id: task.id })]);
+    await saveReport("completed", "done", "内部记录");
+    expect(await notifications.pendingDecisions(card)).toEqual([]);
+    expect(sendMessage.mock.calls[1]!.slice(0, 2)).toEqual([target, "## 已完成 · 恢复登录\n\n订单修复已合入，尚未发布。"]);
+    await notifications.stop();
+    notifications = notifier();
+    await notifications.start();
+    expect(readTurnText).toHaveBeenCalledTimes(2);
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains the business reason and complete MR decision when review only acknowledges a report", async () => {
+    const work = await saveReport("completed", "reviewing", "未知分类读取空列表，触发 500。日志和内部处理略。");
+    const question = "是否合入 [MR !439](https://gitlab.com/example/blog/-/merge_requests/439)？生产发布另行决定。";
+    await saveReport("needs_input", "waiting_for_input", "审查过程略。", question, work.id);
+    readTurnText.mockResolvedValue("审查已完成。\n\n已按巡检流程向 Codrive 提交 `needs_input`，等待 Slack 原串确认是否合入。");
+    await notifications.start();
+    expect(sendMessage.mock.calls[0]![1]).toBe(`## 待你决定 · 恢复登录\n\n未知分类读取空列表，触发 500。\n\n${question}`);
+  });
+
+  it("continues a pending inspection question at its original destination after a restart", async () => {
+    task = { ...task, source: { kind: "codex_native", requestId: "original-inspection" } };
+    await saveReport("needs_input", "waiting_for_input", "已审查。", "是否合入？");
+    const decision = { scope: "task" as const, id: task.id, reportOpportunityId: task.currentExecution!.reportOpportunityId };
+    await state.saveDelivery({
+      id: `decision:task:${task.id}:${decision.reportOpportunityId}`,
+      decision, source: task.source!, target, projectId, createdAt: now, markdown: "原讨论串问题",
+    });
+    await notifications.start();
+    expect(readTurnText).not.toHaveBeenCalled();
+    expect(sendMessage.mock.calls[0]!.slice(0, 2)).toEqual([target, "原讨论串问题"]);
+    expect(await notifications.pendingDecisions(target)).toEqual([{ ...decision, question: "是否合入？" }]);
+  });
+
+  it("preserves an MR link before the final options and drops Codex-only receipts and log blocks", async () => {
+    const mr = "https://gitlab.com/example/login/-/merge_requests/9";
+    await saveReport("needs_input", "waiting_for_input", "审查完成。", `是否合入 ${mr}？`);
+    const choices = "- 合入（推荐）\n- 保持草稿";
+    readTurnText.mockResolvedValue("已修复。:codex-annotation{index=\"1\"}\n\n```log\ninternal detail\n```\n\n" +
+      `是否同意合入？Codrive 已收到 \`needs_input\` 报告，等待确认。生产发布另行决定。\n\n${choices}`);
+    await notifications.start();
+    expect(sendMessage.mock.calls[0]![1]).toBe(`## 待你决定 · 恢复登录\n\n${mr}\n\n已修复。\n\n是否同意合入？生产发布另行决定。\n\n${choices}`);
+  });
+
+  it("uses the original question when the linked turn is unavailable, never the full investigation log", async () => {
+    const question = "是否准备代码与草稿 MR？生产迁移、发布和历史补单另行确认。";
+    await saveReport("needs_input", "waiting_for_input", "SKU 过长。具体排查步骤。", question);
+    readTurnText.mockRejectedValueOnce(new Error("unavailable"));
+    await notifications.start();
+    expect(sendMessage.mock.calls[0]![1]).toBe(`## 待你决定 · 恢复登录\n\nSKU 过长。\n\n${question}`);
+  });
+
+  it("keeps public review links while excluding private URLs, file paths and authorization values", async () => {
+    const review = "https://review.example.com/home/demo";
+    await saveReport("needs_input", "waiting_for_input",
+      "预览地址 https://preview.example.com/login?token=secret", "是否继续？");
+    readTurnText.mockResolvedValue(`[报告](/Users/owner/work/private.md) 和 \`/tmp/internal.log\` 已复查。\n\n` +
+      `[预览](${review}) 通过，是否继续？\n\nBearer secret https://owner:password@private.example.com/login`);
+    await notifications.start();
+    const text = sendMessage.mock.calls[0]![1];
+    expect(text).toContain(`[预览](${review})`);
+    expect(text).not.toMatch(/owner|internal|secret|password|private|\/tmp|\/Users/);
+  });
+
+  it.each(["done", "blocked"] as const)("recovers the exact reporting turn for %s after the execution is removed", async (status) => {
+    const report = await saveReport(status === "done" ? "completed" : "blocked", status, "内部报告。");
+    delete task.currentExecution;
+    await projects.saveTask(projectId, task);
+    readTurnText.mockResolvedValue("本轮最终答复。");
+    await notifications.start();
+    expect(readTurnText).toHaveBeenCalledWith("thread_work", "turn_work");
+    expect(sendMessage.mock.calls[0]![1]).toContain("本轮最终答复。");
+    await notifications.stop();
+    if (status === "blocked") {
+      const id = `task:${task.id}:blocked:${report.attemptId}:${report.reportOpportunityId}`;
+      expect(await state.getDelivery(id)).toMatchObject({ sentAt: expect.any(String) });
+    }
+  });
+
   it("keeps development successful when Slack fails and restores only the pending notification", async () => {
     sendMessage.mockRejectedValueOnce(new Error("Slack unavailable"));
+    readTurnText.mockResolvedValueOnce("登录功能已恢复。");
     await saveReport("completed", "done", "修复、发布及线上验证已完成。");
     await notifications.start();
     expect((await projects.findTask(task.id))!.task.status).toBe("done");
@@ -148,6 +245,8 @@ describe("SlackNotifications", () => {
     await notifications.start();
     expect((await state.getDelivery(`task:${task.id}:done`))?.sentAt).toEqual(expect.any(String));
     expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(readTurnText).toHaveBeenCalledTimes(1);
+    expect(sendMessage.mock.calls[1]![1]).toEqual(sendMessage.mock.calls[0]![1]);
     expect((await projects.findTask(task.id))!.task.status).toBe("done");
   });
 
@@ -166,7 +265,10 @@ describe("SlackNotifications", () => {
     expect(sendMessage).toHaveBeenCalledTimes(2);
   });
 
-  it("waits for the current execution failure evidence before describing a blocked task", async () => {
+  it.each([
+    ["发布服务不可用，尚未上线。", "发布服务不可用"],
+    ["App Server request failed (-32600): thread thread_private already has an active writer", "其他窗口正在使用原会话"],
+  ])("waits for current failure evidence and explains the blocker: %s", async (summary, expected) => {
     await saveReport("completed", "reviewing", "上一轮工作已完成。");
     await notifications.start();
     task = { ...task, status: "blocked", currentExecution: {
@@ -179,19 +281,21 @@ describe("SlackNotifications", () => {
     expect(sendMessage).not.toHaveBeenCalled();
     await appendTaskActivity({
       id: "failure_current", projectId, taskId: task.id, type: "execution_failed", attemptId: "attempt_failed", occurredAt: now,
-      summary: "发布服务不可用，尚未上线。",
+      summary,
     });
     await notifications.stop();
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage.mock.calls[0]![1]).toContain("发布服务不可用");
+    expect(sendMessage.mock.calls[0]![1]).toContain(expected);
+    expect(sendMessage.mock.calls[0]![1]).not.toContain("thread_private");
     expect(sendMessage.mock.calls[0]![1]).not.toContain("上一轮工作已完成");
+    expect(readTurnText).not.toHaveBeenCalled();
   });
 
   it("sends project and milestone questions as channel roots and binds replies to the delivered message", async () => {
     const snapshot = (await projects.getProject(projectId))!;
     const project = { ...snapshot.project, planningThreadId: "thread_plan", planningQuestion: "优先恢复哪个功能？", currentExecution: {
       attemptId: "attempt_plan", action: "select_tasks" as const, reportOpportunityId: "project_question",
-      status: "completed" as const, startedAt: now, turnCompletedAt: now, threadId: "thread_plan",
+      status: "completed" as const, startedAt: now, turnCompletedAt: now, threadId: "thread_plan", turnId: "turn_plan",
       modelRouting: testModelRouting(), planningRevision: snapshot.project.planning.revision,
       result: { projectId, attemptId: "attempt_plan", reportOpportunityId: "project_question", outcome: "needs_input" as const, summary: "需要排列顺序", question: "优先恢复哪个功能？" },
     } };
@@ -201,7 +305,7 @@ describe("SlackNotifications", () => {
       status: "active" as const, planning: project.planning, threadId: "thread_milestone", createdAt: now, updatedAt: now,
       currentExecution: {
         attemptId: "attempt_milestone", action: "assess_milestone" as const, reportOpportunityId: "milestone_question",
-        status: "completed" as const, startedAt: now, turnCompletedAt: now, threadId: "thread_milestone", modelRouting: testModelRouting(),
+        status: "completed" as const, startedAt: now, turnCompletedAt: now, threadId: "thread_milestone", turnId: "turn_milestone", modelRouting: testModelRouting(),
       },
     };
     await projects.saveMilestone(projectId, milestone);
@@ -212,8 +316,14 @@ describe("SlackNotifications", () => {
         assessmentActivityId: "assessment_preview", resolution: { sourceActivityIds: [], summary: "需要决定交付顺序", question: "先开放给内测用户吗？" },
       } },
     });
+    readTurnText.mockResolvedValueOnce("先恢复登录吗？").mockResolvedValueOnce("先开放内测吗？");
     await notifications.start();
     expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(readTurnText.mock.calls).toEqual([["thread_plan", "turn_plan"], ["thread_milestone", "turn_milestone"]]);
+    expect(sendMessage.mock.calls.map(([, text]) => text)).toEqual([
+      "## 待你决定 · 登录服务\n\n先恢复登录吗？",
+      "## 待你决定 · 交付\n\n先开放内测吗？",
+    ]);
     expect(sendMessage.mock.calls.every(([destination]) => destination.channelId === "C_rebound" && destination.threadTs === undefined)).toBe(true);
     const delivered = await state.listDeliveries();
     for (const delivery of delivered) {

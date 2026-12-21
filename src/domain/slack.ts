@@ -146,6 +146,19 @@ export interface SlackConversationControls {
   startNew(context: SlackConversationContext): Promise<void>;
 }
 
+export interface SlackDecisionContext {
+  teamId: string;
+  userId: string;
+  channelId: string;
+  messageTs: string;
+  deliveryId: string;
+}
+
+export interface SlackDecisionControls {
+  check(context: SlackDecisionContext): Promise<void>;
+  reply(context: SlackDecisionContext, answer: { optionIndex: number } | { text: string }): Promise<void>;
+}
+
 export interface SlackProgress {
   id: string;
   title: string;
@@ -172,9 +185,10 @@ export class SlackDeliveryError extends Error {
 }
 
 export interface SlackTransport {
-  start(onMessage: (message: SlackIncomingMessage) => Promise<void>, modelControls: SlackModelControls, statusControls: SlackStatusControls, conversationControls: SlackConversationControls): Promise<void>;
+  start(onMessage: (message: SlackIncomingMessage) => Promise<void>, modelControls: SlackModelControls, statusControls: SlackStatusControls, conversationControls: SlackConversationControls, decisionControls: SlackDecisionControls): Promise<void>;
   stop(): Promise<void>;
-  sendMessage(target: SlackReplyTarget, markdown: string, resume?: SlackSendProgress): Promise<{ messageTs: string }>;
+  sendMessage(target: SlackReplyTarget, markdown: string, resume?: SlackSendProgress, decisionDeliveryId?: string): Promise<{ messageTs: string }>;
+  markDecisionAnswered(channelId: string, messageTs: string, markdown: string): Promise<void>;
   getChannel(id: string): Promise<SlackChannel>;
   listChannels(): Promise<SlackChannel[]>;
   createChannel(input: { name: string; isPrivate: boolean }): Promise<SlackChannel>;

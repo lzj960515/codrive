@@ -45,6 +45,7 @@ async function fixture() {
   };
   const transport: SlackTransport = {
     start: async () => {}, stop: async () => {},
+    markDecisionAnswered: async () => {},
     sendMessage: async () => ({ messageTs: "result.000" }),
     getChannel: async (id) => ({ id, name: id, isMember: true, isPrivate: false }),
     listChannels: async () => [],

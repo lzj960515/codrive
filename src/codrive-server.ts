@@ -125,6 +125,7 @@ export class CodriveServer {
       );
       this.slack = new SlackIntegration({
         configStore: this.configStore,
+        workflow,
         settings: settingsService,
         projects: store,
         state: new SlackStateStore(this.config.stateDirectory),

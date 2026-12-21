@@ -1,12 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { WorkflowConflictError } from "../domain/errors.js";
+import { decisionContent, decisionDeliveryId } from "../domain/slack-decision.js";
+import type { DecisionReplyTarget } from "../domain/decision-reply.js";
 import {
   SlackProjectChannelError,
   type SlackChannel,
   type SlackConfig,
   type SlackConfigureInput,
   type SlackCreateProjectChannelInput,
+  type SlackDecisionContext,
   type SlackIncomingMessage,
   type SlackProjectBinding,
   type SlackProjectBindingStatus,
@@ -26,9 +29,11 @@ import { SlackModelCommands } from "./slack-model-commands.js";
 import { SlackStatus } from "./slack-status.js";
 import type { CodexThreadStatusReader } from "./codex-gateway.js";
 import type { SystemSettingsService } from "./system-settings-service.js";
+import type { WorkflowEngine } from "./workflow-engine.js";
 import type { LocalProjectCatalog } from "../domain/local-projects.js";
 
 interface SlackIntegrationOptions {
+  workflow: Pick<WorkflowEngine, "replyToDecision">;
   configStore: ConfigStore;
   settings: SystemSettingsService;
   projects: ProjectStore;
@@ -194,6 +199,20 @@ export class SlackIntegration {
     return { ...context, pendingDecisions: await runtime.notifications.pendingDecisions(context.replyTarget) };
   }
 
+  /** 文字或看板已接收决定，刷新卡片不阻塞原工作流。历史纯文本消息保留原样。 */
+  async markDecisionAnswered(decision: DecisionReplyTarget): Promise<void> {
+    const runtime = this.runtime;
+    if (!runtime?.connected) return;
+    try {
+      const sent = await this.options.state.getDelivery(decisionDeliveryId(decision));
+      if (!sent?.decision || !sent.sentAt || !sent.messageTs || sent.target.teamId !== runtime.config.teamId ||
+          !sent.markdown.startsWith("## 待你决定 · ")) return;
+      await runtime.transport.markDecisionAnswered(sent.target.channelId, sent.messageTs, sent.markdown);
+    } catch (error) {
+      this.recordError(error, runtime.config);
+    }
+  }
+
   async readProjectBinding(projectId: string): Promise<SlackProjectBindingStatus> {
     const { slack } = await this.options.configStore.read();
     const binding = slack?.projectBindings.find((entry) => entry.projectId === projectId) ?? null;
@@ -331,7 +350,7 @@ export class SlackIntegration {
       const onError = (error: unknown) => { this.recordError(error, config); };
       const notifications = new SlackNotifications({
         projects: this.options.projects, configStore: this.options.configStore,
-        state: this.options.state, deliveries, onError,
+        state: this.options.state, codex: this.options.codex, deliveries, onError,
       });
       const assistant = new SlackAssistant({
         configStore: this.options.configStore, projects: this.options.projects,
@@ -357,6 +376,23 @@ export class SlackIntegration {
       }, {
         startNew: (context) => this.receiveControl(runtime, ready, async () => {
           await assistant.startNewConversation(context);
+        }),
+      }, {
+        check: (context) => this.receiveControl(runtime, ready, async () => {
+          // Slack 弹窗的 trigger_id 仅短暂有效，直接查本卡片，避免等待其他消息发送。
+          const { decision } = await this.decisionForCard(context);
+          const current = await notifications.currentQuestion(decision);
+          if (current?.reportOpportunityId !== decision.reportOpportunityId) {
+            throw new WorkflowConflictError("这条问题已处理或已更新。");
+          }
+        }),
+        reply: (context, answer) => this.receiveControl(runtime, ready, async () => {
+          const { decision, markdown } = await this.decisionForCard(context);
+          const message = "text" in answer
+            ? answer.text.trim()
+            : Number.isInteger(answer.optionIndex) && decisionContent(markdown).options[answer.optionIndex];
+          if (!message) throw new WorkflowConflictError("请重新选择或输入答复。");
+          await this.options.workflow.replyToDecision({ ...decision, message });
         }),
       });
       await assistant.start();
@@ -424,6 +460,20 @@ export class SlackIntegration {
     } finally {
       this.incoming.delete(accepted);
     }
+  }
+
+  /** 交互事件仅定位卡片。选项文案与决定身份始终来自已送达的原消息。 */
+  private async decisionForCard(context: SlackDecisionContext) {
+    const { slack } = await this.options.configStore.read();
+    if (!slack?.enabled || context.teamId !== slack.teamId || context.userId !== slack.authorizedUserId) {
+      throw new WorkflowConflictError("仅授权用户可以答复这张卡片。");
+    }
+    const sent = await this.options.state.getDelivery(context.deliveryId);
+    if (!sent?.decision || !sent.sentAt || !sent.messageTs || sent.messageTs !== context.messageTs ||
+        sent.target.teamId !== context.teamId || sent.target.channelId !== context.channelId) {
+      throw new WorkflowConflictError("未找到这条消息对应的决定。");
+    }
+    return { decision: sent.decision, markdown: sent.markdown };
   }
 
   private flushPending(runtime: SlackRuntime): Promise<void> {

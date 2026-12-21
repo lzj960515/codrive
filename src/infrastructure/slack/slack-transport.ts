@@ -5,6 +5,7 @@ import { WebClient } from "@slack/web-api";
 import type {
   SlackChannel,
   SlackConversationControls,
+  SlackDecisionControls,
   SlackIncomingMessage,
   SlackIncomingFile,
   SlackLocalFile,
@@ -17,6 +18,7 @@ import type {
   SlackTransport,
 } from "../../domain/slack.js";
 import type { SlackReplyTarget } from "../../domain/work-source.js";
+import { decisionMessages, markDecisionAnswered, registerDecisionActions } from "./decision-card.js";
 import { postSlackMessages } from "./delivery.js";
 import { buildSlackMessages } from "./formatting.js";
 import { SlackReply } from "./reply-stream.js";
@@ -37,6 +39,7 @@ export class BoltSlackTransport implements SlackTransport {
   private modelControls: SlackModelControls | undefined;
   private statusControls: SlackStatusControls | undefined;
   private conversationControls: SlackConversationControls | undefined;
+  private decisionControls: SlackDecisionControls | undefined;
   private readonly files: SlackFiles;
 
   constructor(private readonly options: BoltSlackTransportOptions) {
@@ -52,6 +55,10 @@ export class BoltSlackTransport implements SlackTransport {
       const incoming = incomingMessage(event, body.event_id, body.team_id ?? context.teamId);
       if (incoming) await this.onMessage?.(incoming);
     });
+    registerDecisionActions(this.app, this.client, () => {
+      if (!this.decisionControls) throw new Error("答复入口尚未就绪，请稍后重试。");
+      return this.decisionControls;
+    }, options.onError);
     this.app.command("/new", async ({ command, ack, respond }) => {
       await ack();
       try {
@@ -153,11 +160,12 @@ export class BoltSlackTransport implements SlackTransport {
     this.app.error(async (error) => { this.options.onError(error); });
   }
 
-  async start(onMessage: (message: SlackIncomingMessage) => Promise<void>, modelControls: SlackModelControls, statusControls: SlackStatusControls, conversationControls: SlackConversationControls): Promise<void> {
+  async start(onMessage: (message: SlackIncomingMessage) => Promise<void>, modelControls: SlackModelControls, statusControls: SlackStatusControls, conversationControls: SlackConversationControls, decisionControls: SlackDecisionControls): Promise<void> {
     this.onMessage = onMessage;
     this.modelControls = modelControls;
     this.statusControls = statusControls;
     this.conversationControls = conversationControls;
+    this.decisionControls = decisionControls;
     await this.app.start();
   }
 
@@ -166,6 +174,7 @@ export class BoltSlackTransport implements SlackTransport {
     this.modelControls = undefined;
     this.statusControls = undefined;
     this.conversationControls = undefined;
+    this.decisionControls = undefined;
     const results = await Promise.allSettled([...this.replies].map((reply) => reply.close()));
     for (const result of results) {
       if (result.status === "rejected") this.options.onError(result.reason);
@@ -173,8 +182,9 @@ export class BoltSlackTransport implements SlackTransport {
     await this.app.stop();
   }
 
-  sendMessage(target: SlackReplyTarget, markdown: string, resume?: SlackSendProgress): Promise<{ messageTs: string }> {
-    return postSlackMessages(this.client, target, buildSlackMessages(markdown), resume);
+  sendMessage(target: SlackReplyTarget, markdown: string, resume?: SlackSendProgress, decisionDeliveryId?: string): Promise<{ messageTs: string }> {
+    const messages = decisionDeliveryId && !resume ? decisionMessages(markdown, decisionDeliveryId) : buildSlackMessages(markdown);
+    return postSlackMessages(this.client, target, messages, resume);
   }
 
   async getChannel(id: string): Promise<SlackChannel> {
@@ -183,6 +193,10 @@ export class BoltSlackTransport implements SlackTransport {
     const channel = projectChannel(result.channel);
     if (!channel) throw new Error("Choose a Slack project channel rather than a direct message");
     return channel;
+  }
+
+  markDecisionAnswered(channelId: string, messageTs: string, markdown: string): Promise<void> {
+    return markDecisionAnswered(this.client, channelId, messageTs, markdown);
   }
 
   async listChannels(): Promise<SlackChannel[]> {

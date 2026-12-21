@@ -56,6 +56,7 @@ class TestSlack implements SlackTransport {
   readonly downloads: Array<{ teamId: string; ids: string[] }> = [];
   async start(): Promise<void> {}
   async stop(): Promise<void> {}
+  async markDecisionAnswered(): Promise<void> {}
   async getChannel(id: string) { return { id, name: id, isMember: true, isPrivate: false }; }
   async listChannels() { return []; }
   async createChannel(): Promise<never> { throw new Error("本测试不创建频道"); }
@@ -274,7 +275,7 @@ describe("Slack 普通会话", () => {
     } finally { await f.assistant.stop(); }
   });
 
-  it("最终正文排除过程说明，保留完整多段答复和命令进度卡片", async () => {
+  it("同一回合多次给出最终答复时只展示最后一条，保留全部段落和命令进度", async () => {
     const f = await fixture();
     const finalAnswer = "昨天费用为 162.51 美元。\n\n主要费用为 RDS 77.00 美元。";
     f.codex.startTurn = async (threadId, cwd, prompt) => {
@@ -284,6 +285,7 @@ describe("Slack 普通会话", () => {
         f.codex.events.emit("event", { method: "item/completed", params: { threadId, turnId: "turn-1", item: { id: "comment", type: "agentMessage", phase: "commentary", text: "正在查询。" } } });
         f.codex.events.emit("event", { method: "item/started", params: { threadId, turnId: "turn-1", item: { id: "command", type: "commandExecution" } } });
         f.codex.events.emit("event", { method: "item/completed", params: { threadId, turnId: "turn-1", item: { id: "command", type: "commandExecution" } } });
+        f.codex.events.emit("event", { method: "item/completed", params: { threadId, turnId: "turn-1", item: { id: "first-final", type: "agentMessage", phase: "final_answer", text: "昨日 162.51 美元。" } } });
         f.codex.events.emit("event", { method: "item/completed", params: { threadId, turnId: "turn-1", item: { id: "final", type: "agentMessage", phase: "final_answer", text: finalAnswer } } });
         f.codex.events.emit("event", { method: "turn/completed", params: { threadId, turn: { id: "turn-1", status: "completed" } } });
       });

@@ -19,6 +19,7 @@ vi.mock("@slack/bolt", () => ({
     event() {}
     command(name: string, handler: (input: SlashCommandInput) => Promise<void>) { commands.set(name, handler); }
     action() {}
+    view() {}
     shortcut() {}
     error() {}
     async start() {}
@@ -45,7 +46,7 @@ async function startTransport(controls: SlackConversationControls) {
     select: async (): Promise<never> => { throw new Error("本测试不修改模型"); },
   }, {
     read: async (): Promise<never> => { throw new Error("本测试不查询会话状态"); },
-  }, controls);
+  }, controls, { check: vi.fn(), reply: vi.fn() });
   const handle = commands.get("/new");
   expect(handle).toBeDefined();
   return { transport, onError, handle: handle! };
