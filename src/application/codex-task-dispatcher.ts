@@ -1,5 +1,6 @@
 import type { ReasoningEffort } from "../domain/types.js";
 import type { CodexGateway } from "./codex-gateway.js";
+import { isThreadWriterConflict } from "./task-dispatcher.js";
 import type {
   DispatchRequest,
   TaskConversationAttachment,
@@ -27,7 +28,12 @@ export class CodexTaskDispatcher implements TaskDispatcher {
     const cwd = conversationDirectory(request);
     const existingThreadId = conversationThreadId(request);
     if (existingThreadId) {
-      await this.resumeThread(request, existingThreadId);
+      try {
+        await this.resumeThread(request, existingThreadId);
+      } catch (error) {
+        if (!isThreadWriterConflict(error, existingThreadId)) throw error;
+        return { threadId: existingThreadId, disposition: "conversation_active" };
+      }
       return { threadId: existingThreadId, disposition: "resumed" };
     }
 

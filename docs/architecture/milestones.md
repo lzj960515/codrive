@@ -125,3 +125,11 @@ running, and active report turns cannot be cancelled; idle blockers, decisions,
 scheduled waits, and capacity retry waits can. Cancellation preserves history,
 clears scheduled resumes, and uses the existing planning and milestone updates.
 Agent-directed and project cancellation retain their explicit interruption path.
+
+### 原会话占用与计划接手
+
+原会话由 Codex 桌面端持有时，App Server 可能在恢复线程或启动回合时返回该线程已有写入者。Codrive 按会话忙碌处理，沿用原线程。补报告保留本轮身份，计划恢复保留检查点，到期首次遇锁后等空闲通知或定期扫描再次检查。其他启动错误仍按原有失败流程处理。
+
+巡检任务等待合入答复或计划恢复时，原会话可用 `resume-integration` 接手。服务核对当前任务、执行、报告机会和原会话，再检查项目状态、并发名额及仓库合入资格。成功后清除计划，回读上下文取得新报告机会。若已经从外部交付，按原授权核对合入、发布和回归证据后汇报，跳过已执行的操作。
+
+已绑定原会话且服务尚未启动回合的任务收到有效报告时，直接应用结果。已有运行回合的任务仍等待对应回合结束。旧报告机会和真正失败的执行仍受原有校验约束。

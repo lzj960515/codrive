@@ -9,11 +9,11 @@ export interface DispatchRequest {
 
 export type TurnDispatchResult =
   | { status: "started"; turnId: string }
-  | { status: "conversation_active" };
+  | { status: "conversation_active"; writerConflict?: boolean };
 
 export interface TaskConversationAttachment {
   threadId: string;
-  disposition: "created" | "resumed";
+  disposition: "created" | "resumed" | "conversation_active";
 }
 
 export interface TaskDispatcher {
@@ -41,4 +41,9 @@ export interface TaskDispatcher {
     resumePrompt: string,
   ): Promise<TurnDispatchResult>;
   interrupt(request: DispatchRequest): Promise<void>;
+}
+
+/** App Server 在 thread/resume 阶段就可能拒绝当前线程的第二个写入者。 */
+export function isThreadWriterConflict(error: unknown, threadId: string): boolean {
+  return error instanceof Error && error.message.includes(`thread ${threadId} already has an active writer`);
 }

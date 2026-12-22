@@ -91,7 +91,7 @@ import {
 } from "./planning-coordinator.js";
 import type { PlanningExecutor } from "./planning-executor.js";
 import type { RepositoryPathResolver } from "./repository-path-resolver.js";
-import type { DispatchRequest, TaskDispatcher } from "./task-dispatcher.js";
+import { isThreadWriterConflict, type DispatchRequest, type TaskDispatcher, type TurnDispatchResult } from "./task-dispatcher.js";
 import {
   type CodexTurnFailure,
   defaultModelCapacityRetryDelaysMs,
@@ -1180,16 +1180,23 @@ export class WorkflowEngine {
           input.attemptId !== execution.attemptId || input.threadId !== execution.threadId) {
         throw new WorkflowConflictError("请在本次巡检任务的原会话中接续合入。");
       }
-      const activities = await this.store.listTaskActivities(project.id, task.id);
-      this.assertCurrentDecision(
-        { scope: "task", id: task.id, reportOpportunityId: input.reportOpportunityId },
-        taskDecisionReply(project, task, activities),
-      );
+      const scheduled = execution.status === "waiting_for_resume" && execution.scheduledResume;
+      if (scheduled) {
+        if (execution.reportOpportunityId !== input.reportOpportunityId) {
+          throw new WorkflowConflictError("计划等待已变化，请重新读取任务。");
+        }
+      } else {
+        const activities = await this.store.listTaskActivities(project.id, task.id);
+        this.assertCurrentDecision(
+          { scope: "task", id: task.id, reportOpportunityId: input.reportOpportunityId },
+          taskDecisionReply(project, task, activities),
+        );
+      }
       await this.assertDecisionCanContinue(project, task);
       const resumed = this.continueInCurrentConversation({ ...task, status: "integrating" });
       await this.store.saveTask(project.id, resumed);
       await this.recordEvent({
-        type: "decision.replied",
+        type: scheduled ? "task.scheduled_resume_started" : "decision.replied",
         projectId: project.id,
         taskId: task.id,
         attemptId: input.attemptId,
@@ -1827,10 +1834,13 @@ export class WorkflowEngine {
         ...(repositoryPath ? { repositoryPath } : {}),
         occurredAt: this.now(),
       });
+      // 原会话直接报告时，Codrive 尚未启动回合，后面不会再有 turn/completed。
+      const desktopReport = execution.status === "pending" && execution.threadId && !execution.turnId;
       const task: Task = {
         ...found.task,
         currentExecution: {
           ...execution,
+          ...(desktopReport ? { turnCompletedAt: activity.occurredAt } : {}),
           submittedActivityId: activity.id,
         },
         updatedAt: this.now(),
@@ -1847,7 +1857,7 @@ export class WorkflowEngine {
 
       if (
         report.outcome === "repair_authorized" ||
-        execution.turnCompletedAt ||
+        task.currentExecution!.turnCompletedAt ||
         execution.status === "waiting_for_input"
       ) {
         const completed = await this.finalizeTaskReport(
@@ -2868,21 +2878,22 @@ export class WorkflowEngine {
         rotateReportOpportunity: true,
       });
       const execution = taskForTurn.currentExecution!;
-      if (taskForTurn !== task) {
-        await this.store.saveTask(project.id, taskForTurn);
-      }
       const request = await this.taskDispatchRequest(project, taskForTurn);
-      await this.dispatcher.resumeThread(request, threadId);
-      const dispatch = await this.dispatcher.resumeScheduledTurn(
-        request,
-        threadId,
-        schedule.resumePrompt,
-      );
+      const dispatch = await dispatchWhenAvailable(threadId, async () => {
+        await this.dispatcher.resumeThread(request, threadId);
+        await this.store.saveTask(project.id, taskForTurn);
+        return this.dispatcher.resumeScheduledTurn(request, threadId, schedule.resumePrompt);
+      });
       if (dispatch.status === "conversation_active") {
+        // 同一轮延期只记一次，原会话读到的接手凭据在下一次检查时仍有效。
+        if (schedule.wakeAttemptedAt) {
+          await this.store.saveTask(project.id, task);
+          return task;
+        }
         const deferred: Task = {
-          ...taskForTurn,
+          ...task,
           currentExecution: {
-            ...execution,
+            ...(dispatch.writerConflict ? waitingExecution : execution),
             scheduledResume: { ...schedule, wakeAttemptedAt: this.now() },
           },
           updatedAt: this.now(),
@@ -3334,6 +3345,7 @@ export class WorkflowEngine {
           updatedAt: this.now(),
         };
         await this.store.saveTask(project.id, withThread);
+        if (conversation.disposition === "conversation_active") return withThread;
         if (conversation.disposition === "created") {
           await this.recordEvent({
             type: "thread.created",
@@ -3345,14 +3357,14 @@ export class WorkflowEngine {
             after: taskLifecycleState(withThread),
           });
         }
-      } else if (recovery?.resumePersistedThread) {
-        await this.dispatcher.resumeThread(request, threadId);
       }
 
-      const dispatch = await this.dispatcher.startTurn(
-        { ...request, task: withThread },
-        threadId,
-      );
+      const dispatch = await dispatchWhenAvailable(threadId, async () => {
+        if (execution.threadId && recovery?.resumePersistedThread) {
+          await this.dispatcher.resumeThread(request, threadId);
+        }
+        return this.dispatcher.startTurn({ ...request, task: withThread }, threadId);
+      });
       if (dispatch.status === "conversation_active") {
         return recovery?.previousTask
           ? this.restoreTaskAfterRecoveryRace(project, recovery.previousTask)
@@ -3461,13 +3473,13 @@ export class WorkflowEngine {
         await this.store.saveTask(project.id, taskForTurn);
       }
       const request = await this.taskDispatchRequest(project, taskForTurn);
-      if (recovery?.resumePersistedThread) {
-        await this.dispatcher.resumeThread(request, execution.threadId!);
-      }
-      const dispatch = await this.dispatcher.requestReport(
-        request,
-        execution.threadId!,
-      );
+      const threadId = execution.threadId!;
+      const dispatch = await dispatchWhenAvailable(threadId, async () => {
+        if (recovery?.resumePersistedThread) {
+          await this.dispatcher.resumeThread(request, threadId);
+        }
+        return this.dispatcher.requestReport(request, threadId);
+      });
       if (dispatch.status === "conversation_active") {
         return recovery?.previousTask
           ? this.restoreTaskAfterRecoveryRace(project, recovery.previousTask)
@@ -4173,7 +4185,9 @@ export class WorkflowEngine {
     const continued = this.rotateReportOpportunity(task);
     const execution = continued.currentExecution!;
     delete execution.submittedActivityId;
-    if (execution.status === "waiting_for_input") {
+    if (execution.status === "waiting_for_input" || execution.status === "waiting_for_resume" ||
+        ((execution.status === "awaiting_report" || execution.status === "pending") && execution.turnCompletedAt)) {
+      delete execution.scheduledResume;
       execution.status = "awaiting_report";
       execution.leaseExpiresAt = this.leaseExpiration();
       delete execution.turnId;
@@ -4711,6 +4725,21 @@ function requireFutureRfc3339(value: string, now: string): string {
     throw new WorkflowConflictError("resumeAt must be in the future");
   }
   return new Date(value).toISOString();
+}
+
+// 桌面端持有原会话时，App Server 可能在恢复线程时就返回占用，早于回合状态检查。
+async function dispatchWhenAvailable(
+  threadId: string,
+  start: () => Promise<TurnDispatchResult>,
+): Promise<TurnDispatchResult> {
+  try {
+    return await start();
+  } catch (error) {
+    if (isThreadWriterConflict(error, threadId)) {
+      return { status: "conversation_active", writerConflict: true };
+    }
+    throw error;
+  }
 }
 
 function resetScheduledWakeAttempt(

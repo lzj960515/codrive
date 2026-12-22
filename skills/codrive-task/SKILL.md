@@ -139,13 +139,13 @@ node <skill-directory>/scripts/codrive-task.mjs project-context <project-id>
 - 已从外部合入时，核实合入提交和环境状态，跳过合入操作。已关闭且未合入时核实关闭原因，用户已决定停止则按取消流程收尾，仍有待处理事项时报告当前事实和真正待决的问题。用实际结果或更新后的决定替换过期的合入请求，勿再次发起原合入操作。
 - 合入后运行集成测试。若用户明确要求到此结束，报 `completed` 写清生产状态。若还需决定是否发布，测试通过后报 `needs_input`，在原会话说明验证结果和发布影响。用户已明确授权发布时，在 `work_required` 中记录授权范围和合入证据，交给后续 `work` 发布和线上回归。已同时同意合入和发布时，沿用该授权。
 
-用户直接在原 Codex 对话接手时检查 context。仅当 `source.kind` 为 `inspection`、`requestedAction` 为 `integrate` 且 `status` 为 `waiting_for_input` 时，在修改 Git 或报告 `completed`、`work_required`、`needs_review` 之前，使用当前身份重新取得合入资格。核实外部已合入的结果也按此步骤办理。
+用户直接在原 Codex 对话接手时检查 context。仅当 `source.kind` 为 `inspection`、`requestedAction` 为 `integrate` 且任务 JSON 的 `currentExecution.status` 为 `waiting_for_input` 或 `waiting_for_resume` 时，在修改 Git 或报告 `completed`、`work_required`、`needs_review` 之前，使用当前身份重新取得合入资格。核实外部已合入的结果也按此步骤办理。
 
 ```text
 node <skill-directory>/scripts/codrive-task.mjs resume-integration <task-id> --json '{"attemptId":"<当前执行>","reportOpportunityId":"<当前机会>"}'
 ```
 
-成功后重新读取 context，使用新的机会继续。仓库被占用时先等待，取得资格前不修改 Git。看板答复或已恢复的执行无需重复调用。答疑和暂缓可直接报 `needs_input` 或 `blocked`，决定停止时按取消流程处理。
+计划等待期间用户在原会话要求继续，或已从外部完成交付时，也按上述方式接手。成功后原定时唤醒结束，重新读取 context，使用新的机会继续。先核实已完成的合入、标签、部署和回归结果，跳过已交付步骤。仓库被占用时先等待，取得资格前不修改 Git。看板答复或已恢复的执行无需重复调用。等待用户答复时，答疑和暂缓可直接报 `needs_input` 或 `blocked`，决定停止时按取消流程处理。
 
 任务要求人工看效果时，先完成自测与独立代码审查，推送当前候选并通过项目已有方式提供可查看预览，在合入前以 `needs_input` 等待确认；问题中指明候选、查看方式和要确认的效果。有效确认后继续原执行，候选发生实质改动时重新判断受影响的验证与验收。远程用户需要能实际查看结果，本机 `localhost` 地址本身不构成可用预览。
 
