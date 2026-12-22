@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { projectMilestoneActivities } from "../../domain/milestone-activity.js";
 import { createMilestoneView, readMilestoneActivities } from "./milestone-view.js";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -25,7 +26,8 @@ import type { ProjectStore } from "../../infrastructure/project-store.js";
 import { readTaskDocument } from "../../infrastructure/task-document.js";
 import { renderBoardPage } from "./board.js";
 import { commandSchema } from "./command-schemas.js";
-import { createBoardView } from "./board-view.js";
+import { createBoardSummary, createBoardView } from "./board-view.js";
+import { integrationScope } from "./task-display.js";
 import { createProjectDetailView } from "./project-detail-view.js";
 import { createTaskDetailView } from "./task-detail-view.js";
 import { projectTaskActivities } from "../../domain/task-activity.js";
@@ -132,6 +134,19 @@ export function createHttpServer(
     });
   });
 
+  server.get<{ Params: { name: string } }>("/assets/:name", async (request, reply) => {
+    const { name } = request.params;
+    if (!isBoardAsset("/assets/" + name)) return reply.code(404).send();
+    try {
+      const asset = await readFile(new URL("./assets/" + name, import.meta.url));
+      return reply.type(name.endsWith(".js") ? "text/javascript" : "text/css")
+        .header("cache-control", name.startsWith("board.") ? "no-cache" : "public, max-age=31536000, immutable")
+        .send(asset);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return reply.code(404).send();
+      throw error;
+    }
+  });
   server.get("/api/health", async () => ({
     status: dependencies.isReady?.() === false ? "starting" : "ok",
     ...(dependencies.currentVersion ? { version: dependencies.currentVersion } : {}),
@@ -152,19 +167,22 @@ export function createHttpServer(
     return reply.code(202).send({ accepted });
   });
   server.get("/", async (_request, reply) =>
-    reply.type("text/html; charset=utf-8").send(renderBoardPage(dependencies.accessToken)),
+    reply.header("cache-control", "no-store").type("text/html; charset=utf-8").send(renderBoardPage(dependencies.accessToken)),
   );
   server.get("/settings", async (_request, reply) =>
-    reply.type("text/html; charset=utf-8").send(renderBoardPage(dependencies.accessToken)),
+    reply.header("cache-control", "no-store").type("text/html; charset=utf-8").send(renderBoardPage(dependencies.accessToken)),
   );
   server.get<{ Params: { projectId: string } }>(
     "/projects/:projectId",
     async (_request, reply) =>
-      reply.type("text/html; charset=utf-8").send(
+      reply.header("cache-control", "no-store").type("text/html; charset=utf-8").send(
         renderBoardPage(dependencies.accessToken),
       ),
   );
 
+  server.get("/api/board/summary", async () =>
+    createBoardSummary(await dependencies.store.listProjectSummaries()),
+  );
   server.get("/api/board", async () => {
     const snapshots = await dependencies.store.listProjects();
     return createBoardView(
@@ -191,7 +209,7 @@ export function createHttpServer(
       if (!snapshot) return reply.code(404).send({ error: "Project not found" });
       return createBoardView(
         [snapshot],
-        await dependencies.store.listProjects(),
+        await integrationScope(dependencies.store, snapshot.project, snapshot.tasks),
         await readMilestoneActivities(dependencies.store, [snapshot]),
       )[0]!;
     },
@@ -204,7 +222,7 @@ export function createHttpServer(
       return createProjectDetailView(
         snapshot,
         await dependencies.store.readProductDocument(snapshot.project.id),
-        await dependencies.store.listProjects(),
+        await integrationScope(dependencies.store, snapshot.project, snapshot.tasks),
         await readMilestoneActivities(dependencies.store, [snapshot]),
       );
     },
@@ -214,18 +232,16 @@ export function createHttpServer(
     async (request, reply) => {
       const { projectId } = request.params;
       const { date } = z.object({ date: z.iso.date().optional() }).parse(request.query);
-      if (!(await dependencies.store.getProject(projectId))) {
+      if (!(await dependencies.store.hasProject(projectId))) {
         return reply.code(404).send({ error: "Project not found" });
       }
-      const reports = await dependencies.store.listInspections(projectId);
-      const report = date ? reports.find((item) => item.date === date) : reports[0];
-      return { dates: reports.map((item) => item.date), report: report ?? null };
+      return dependencies.store.readInspection(projectId, date);
     },
   );
   server.get<{ Params: { projectId: string } }>(
     "/api/projects/:projectId/settings",
     async (request, reply) => {
-      if (!(await dependencies.store.getProject(request.params.projectId))) {
+      if (!(await dependencies.store.hasProject(request.params.projectId))) {
         return reply.code(404).send({ error: "Project not found" });
       }
       return dependencies.settingsService.readProject(request.params.projectId);
@@ -244,7 +260,7 @@ export function createHttpServer(
   server.get("/api/local-projects", async () => requireSlack().readLocalProjects());
   server.get<{ Params: { threadId: string } }>("/api/slack/context/:threadId", async (request) => requireSlack().readContext(request.params.threadId));
   server.get<{ Params: { projectId: string } }>("/api/projects/:projectId/slack", async (request, reply) => {
-    if (!(await dependencies.store.getProject(request.params.projectId))) {
+    if (!(await dependencies.store.hasProject(request.params.projectId))) {
       return reply.code(404).send({ error: "Project not found" });
     }
     return requireSlack().readProjectBinding(request.params.projectId);
@@ -268,7 +284,7 @@ export function createHttpServer(
         dependencies.store,
         found.project,
         found.task,
-        await dependencies.store.listProjects(),
+        await integrationScope(dependencies.store, found.project, [found.task]),
       );
       if (!found.task.taskDocumentPath) return detail;
       try {
@@ -447,8 +463,13 @@ export function createHttpServer(
   }
 }
 
+function isBoardAsset(path: string): boolean {
+  return /^\/assets\/(?:board\.(?:js|css)|chunk-[A-Z0-9]{8}\.js)$/.test(path);
+}
+
 function isPagePath(path: string): boolean {
-  return path === "/" || path === "/settings" || /^\/projects\/[^/]+$/.test(path);
+  return isBoardAsset(path) ||
+    path === "/" || path === "/settings" || /^\/projects\/[^/]+$/.test(path);
 }
 
 async function taskContext(

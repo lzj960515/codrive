@@ -22,8 +22,8 @@ Each connection has at most one project watch and one task watch. A task watch m
 
 | Browser scope | Server-owned room | Published signal | Authoritative reread |
 | --- | --- | --- | --- |
-| Default and archived project collections | Authenticated connection | `projects:changed` | `GET /api/board` and `GET /api/board/archived` |
-| Selected project | `project:<projectId>` | `project:changed` | `GET /api/board/projects/:projectId`; product routes also read `GET /api/projects/:projectId` and `GET /api/projects/:projectId/settings` |
+| Default and archived project collections | Authenticated connection | `projects:changed` | `GET /api/board/summary` |
+| Selected project | `project:<projectId>` | `project:changed` | `GET /api/board/projects/:projectId`; product routes instead read `GET /api/projects/:projectId` and `GET /api/projects/:projectId/settings` |
 | Open task | `task:<taskId>` | `task:changed` | `GET /api/tasks/:taskId` |
 | Update status | `system` | `system:changed` | `GET /api/system` |
 
@@ -31,25 +31,17 @@ A projection-changing project event publishes only to its project room. `project
 
 The server accepts only typed `watch:*` and `unwatch:*` requests containing a project ID, task ID, or the empty system request. Clients never submit room names.
 
-## Browser lifecycle
+## 看板加载与刷新
 
-Initial navigation uses HTTP:
+React 入口在 `web/main.tsx`。本机 HTTP 服务返回入口页和构建后的静态文件，巡检模块在首次打开时加载。由 `web/useWorkspace.ts` 管理当前项目与任务的请求、订阅和实时状态。
 
-1. `/api/board` loads unarchived projects and their initial board projections; `/api/board/archived` loads the separate archived collection and count.
-2. A product route also reads `/api/projects/:projectId` and `/api/projects/:projectId/settings`; runtime settings reads `/api/system/settings`.
-3. `/api/system` loads update status.
-4. After the initial view is available, the Socket.IO client connects and watches system plus the current project and optional task.
+1. 首次连接后请求 `/api/board/summary` 与 `/api/system`。前者只有项目、归档目录和数量。原有 `/api/board` 和 `/api/board/archived` 继续供需要完整投影的调用方使用。
+2. 选中项目后读取该项目的任务列表和里程碑。点击任务按 ID 取正文和活动。项目资料、运行设置按对应路由读取。归档后选中下一个可见项目，归档项目保留详情访问。
+3. 巡检页按日期加载报告，列表关联本轮任务，阅读区只读选中项。未指定日期时首次取最新报告。用户开始阅读后，重连和新日报通知沿用已显示的日期。选择其他日期再切换报告。
+4. 同一范围的连续事件合并读取。当前项目的普通变更仅刷新快照，选中任务的版本变化才重新加载巡检正文。日报登记事件携带 `inspectionDate`，无发现的日报也会通知页面。断线恢复后重建订阅并重新读取可见范围。切换项目或任务时中止旧请求。
+5. 任务列表和阅读区独立滚动。相同问题保留输入和焦点，切换问题时按任务与报告机会区分。回复直接调用 `decision.reply`。
 
-Later changes are scoped:
-
-- Selecting a project leaves the old task and project rooms, joins the new project room, and reads only the new project snapshot.
-- Opening, switching, or closing task details changes only the task room and task-detail read.
-- A task-two change updates the current project's task list, but it does not read task two while task one is open.
-- Archive and restore reread only the two project collections. If the selected board project was archived, the browser closes its task detail and selects the next unarchived project or the empty state; a product detail route can still read the archived project by ID.
-- Product detail routes watch their project but never join a task room.
-- Settings and system invalidations do not request board, product, or task data.
-
-Every connect or reconnect restores the current watches and rereads those same HTTP scopes. Request revisions prevent a slower response from an earlier selection from replacing newer state. Background rerenders capture and restore input values, focus, and document, board, sidebar, and task-detail scroll positions.
+服务启动时，`ProjectStore` 利用已有快照恢复和事件读取建立项目目录、任务归属及活动索引。成功保存后更新内存索引，重启从原 JSON 文件重建。索引不落盘。项目排队合入时额外核对共享仓库的任务。存量数据沿用原格式。
 
 ## Failure behavior
 

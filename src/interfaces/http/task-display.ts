@@ -1,5 +1,22 @@
+import { resolve } from "node:path";
+import type { ProjectStore } from "../../infrastructure/project-store.js";
 import { findCompetingIntegrationLease } from "../../application/integration-lease.js";
 import type { Project, ProjectSnapshot, Task } from "../../domain/types.js";
+
+function waitingForIntegration(task: Task): boolean {
+  return task.status === "integrating" && task.requestedAction === "integrate" && !task.currentExecution;
+}
+
+/** 只有正在排队的合入需要核对同一仓库的其他执行。 */
+export async function integrationScope(store: ProjectStore, project: Project, tasks: Task[]) {
+  if (!tasks.some(waitingForIntegration)) return [];
+  const repository = resolve(project.repositoryPath);
+  const entries = await store.listProjectSummaries();
+  const snapshots = await Promise.all(entries
+    .filter(entry => resolve(entry.project.repositoryPath) === repository)
+    .map(entry => store.getProject(entry.project.id)));
+  return snapshots.filter(snapshot => snapshot !== null);
+}
 
 export function createTaskDisplay(
   snapshots: ProjectSnapshot[],
@@ -18,13 +35,7 @@ function findIntegrationWait(
   project: Project,
   task: Task,
 ) {
-  if (
-    task.status !== "integrating" ||
-    task.requestedAction !== "integrate" ||
-    task.currentExecution
-  ) {
-    return null;
-  }
+  if (!waitingForIntegration(task)) return null;
   const holder = findCompetingIntegrationLease(snapshots, project, task.id);
   if (!holder) return null;
   return {

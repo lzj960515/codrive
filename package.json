@@ -42,8 +42,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json",
-    "dev": "tsx src/interfaces/cli/index.ts serve",
+    "build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && esbuild board=web/main.tsx --bundle --splitting --chunk-names=chunk-[hash] --format=esm --target=es2022 --minify --outdir=dist/interfaces/http/assets",
+    "dev": "pnpm build && pnpm start",
     "start": "node dist/interfaces/cli/index.js serve",
     "prepack": "pnpm build",
     "test": "vitest run",
@@ -63,8 +63,18 @@
     "zod": "4.3.6"
   },
   "devDependencies": {
+    "@radix-ui/react-popover": "1.4.1",
+    "@types/jsdom": "30.0.0",
     "@types/node": "24.10.1",
     "@types/proper-lockfile": "4.1.4",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "0.28.2",
+    "jsdom": "31.3.0",
+    "lucide-react": "1.94.0",
+    "react": "^19.3.1",
+    "react-day-picker": "^9.14.0",
+    "react-dom": "^19.3.1",
     "tsx": "4.21.0",
     "typescript": "5.9.3",
     "vitest": "4.0.18"

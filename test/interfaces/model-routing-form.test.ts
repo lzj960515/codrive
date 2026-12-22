@@ -1,5 +1,15 @@
-import { describe, expect, it } from "vitest";
-import { createModelRoutingForm } from "../../src/interfaces/http/model-routing-form.js";
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Settings, ProjectInfo } from "../../web/settings.js";
+import { createProjectDetailView } from "../../src/interfaces/http/project-detail-view.js";
+import { api, command } from "../../web/shared.js";
+
+vi.mock("../../web/shared.js", () => ({
+  api: vi.fn(), command: vi.fn(), Markdown: () => null, Decision: () => null,
+  label: (x: string) => x, formatTime: (x: string) => x,
+}));
 
 const models = [
   {
@@ -21,75 +31,101 @@ const models = [
   },
 ];
 
-function setup() {
-  const fields = {
-    primary: { value: "gpt-6-astra", innerHTML: "", disabled: false, onchange: () => {} },
-    fallback: { value: "other", innerHTML: "", disabled: false, onchange: () => {} },
-    primaryReasoningEffort: { value: "ultra", innerHTML: "", disabled: false },
-    fallbackReasoningEffort: { value: "high", innerHTML: "", disabled: false },
-  };
-  const form = {
-    elements: { namedItem: (name: keyof typeof fields) => fields[name] },
-  } as unknown as HTMLFormElement;
-  const modelForm = createModelRoutingForm(models, (value) => String(value));
-  const binding = modelForm.bind(form);
-  return { fields, form, modelForm, binding };
+const saved = { primary: "gpt-6-astra", fallback: "other", primaryReasoningEffort: "ultra", fallbackReasoningEffort: "high" };
+const settings = { maxConcurrentTasks: 4, models: saved };
+const slack = { enabled: true, configured: true, connected: true, teamId: "T1", authorizedUserId: "U1", projectBindings: [] };
+const field = (name: string) => document.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+const click = async (selector: string) => act(async () => { document.querySelector<HTMLButtonElement>(selector)!.click(); });
+function change(name: string, value: string) {
+  const input = field(name);
+  act(() => {
+    input.value = value;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 }
 
-describe("model routing form", () => {
-  it("uses the selected model's supported efforts and leaves the default unspecified", () => {
-    const { modelForm, fields, form } = setup();
-    const options = modelForm.reasoningOptions("gpt-6-astra");
-    expect(options).toContain('value="ultra"');
-    expect(options).toContain('value="" selected');
-    expect(options).toContain("模型默认（low）");
-    expect(modelForm.reasoningOptions("other")).not.toContain('value="ultra"');
-    fields.primaryReasoningEffort.value = "";
-    expect(modelForm.read(form)).toEqual({
-      primary: "gpt-6-astra", fallback: "other", fallbackReasoningEffort: "high",
+describe("运行设置", () => {
+  let root: ReturnType<typeof createRoot>;
+  let availableModels = models;
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    availableModels = models;
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    vi.mocked(api).mockImplementation(async path => path === "/api/system/settings" ? { settings, availableModels } : slack);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it("更换模型后只清掉该模型不支持的推理强度，使用默认值时省略字段", async () => {
+    await act(async () => root.render(createElement(Settings, { connectionRevision: 0 })));
+    expect(field("primaryReasoningEffort").textContent).toContain("模型默认（low）");
+    change("primary", "other");
+    expect(field("primaryReasoningEffort").value).toBe("");
+    expect(field("fallbackReasoningEffort").value).toBe("high");
+    change("primary", "gpt-6-astra");
+    vi.mocked(command).mockResolvedValue({ settings, availableModels });
+    await click('#settings-form button[type="submit"]');
+    expect(command).toHaveBeenCalledWith("system.update_settings", {
+      maxConcurrentTasks: 4, models: { primary: "gpt-6-astra", fallback: "other", fallbackReasoningEffort: "high" },
     });
   });
 
-  it("clears an unsupported effort on model changes and keeps each route independent", () => {
-    const { fields, modelForm, form } = setup();
-    fields.primary.value = "other";
-    fields.primary.onchange();
-    expect(fields.primaryReasoningEffort.value).toBe("");
-    expect(fields.fallbackReasoningEffort.value).toBe("high");
-    fields.primaryReasoningEffort.value = "high";
-    fields.primary.value = "gpt-6-astra";
-    fields.primary.onchange();
-    expect(modelForm.read(form)).toEqual({
-      primary: "gpt-6-astra", fallback: "other",
-      primaryReasoningEffort: "high", fallbackReasoningEffort: "high",
-    });
+  it("刷新和重连保留并发数、模型和 Slack 连接草稿，模型下架后原选择仍可见", async () => {
+    await act(async () => root.render(createElement(Settings, { connectionRevision: 0 })));
+    field("maxConcurrentTasks").value = "7";
+    field("appToken").value = "pending-token";
+    change("primaryReasoningEffort", "high");
+    availableModels = [...models, { ...models[0]!, id: "new", displayName: "New Model" }];
+    await click("#models-refresh");
+    expect(field("primary").textContent).toContain("New Model");
+    expect(field("primaryReasoningEffort").value).toBe("high");
+    availableModels = [models[1]!];
+    await act(async () => root.render(createElement(Settings, { connectionRevision: 1 })));
+    expect(field("primary").value).toBe("gpt-6-astra");
+    expect(field("primary").textContent).toContain("当前不可用");
+    expect(field("primaryReasoningEffort").value).toBe("");
+    expect(field("fallbackReasoningEffort").value).toBe("high");
+    expect(field("maxConcurrentTasks").value).toBe("7");
+    expect(field("appToken").value).toBe("pending-token");
   });
 
-  it("disables both model and effort controls when a project inherits global settings", () => {
-    const { fields, binding } = setup();
-    binding.setDisabled(true);
-    expect(Object.values(fields).every((field) => field.disabled)).toBe(true);
-    binding.setDisabled(false);
-    expect(Object.values(fields).every((field) => !field.disabled)).toBe(true);
-    expect(fields.primaryReasoningEffort.value).toBe("ultra");
+  it("同一工作区允许留空已有 Token，意外刷新不提交，保存后清空敏感输入", async () => {
+    await act(async () => root.render(createElement(Settings, { connectionRevision: 0 })));
+    expect(field("appToken").required).toBe(false);
+    field("appToken").value = "xapp-test";
+    await click("#slack-refresh-status");
+    expect(command).not.toHaveBeenCalled();
+    vi.mocked(command).mockResolvedValue(slack);
+    await click('#slack-settings-form button[type="submit"]');
+    expect(command).toHaveBeenCalledWith("slack.configure", {
+      teamId: "T1", authorizedUserId: "U1", enabled: true, botToken: "", appToken: "xapp-test",
+    });
+    expect(field("appToken").value).toBe("");
   });
 
-  it("refreshes the catalog without losing unsaved model selections", () => {
-    const { fields, modelForm, form, binding } = setup();
-    binding.refreshModels([
-      ...models,
-      { ...models[0]!, id: "gpt-6.3-astra", displayName: "GPT-6.3-Astra" },
-    ]);
-    expect(fields.primary.innerHTML).toContain("GPT-6.3-Astra");
-    expect(modelForm.read(form)).toEqual({
-      primary: "gpt-6-astra", fallback: "other",
-      primaryReasoningEffort: "ultra", fallbackReasoningEffort: "high",
-    });
-
-    binding.refreshModels([models[1]!]);
-    expect(fields.primary.innerHTML).toContain("gpt-6-astra（当前不可用）");
-    expect(fields.primary.value).toBe("gpt-6-astra");
-    expect(fields.primaryReasoningEffort.value).toBe("");
-    expect(fields.fallbackReasoningEffort.value).toBe("high");
+  it("继承全局时项目路由不可编辑，切换开关不丢失项目草稿", async () => {
+    const now = "2026-12-22T00:00:00Z";
+    const product = createProjectDetailView({
+      project: { id: "one", name: "项目", repositoryPath: "/project", defaultBranch: "main",
+        status: "idle", scheduling: "running", requestedAction: null,
+        planning: { revision: 1, changedAt: now, changeReason: "project_registered" },
+        productFacts: { revision: 1, digest: "abc", changedAt: now },
+        createdAt: now, updatedAt: now },
+      tasks: [], milestones: [],
+    }, "# 项目");
+    await act(async () => root.render(createElement(ProjectInfo, {
+      product, backUrl: "/", connectionRevision: 0, refreshProject: vi.fn(), onArchive: vi.fn(),
+      projectSettings: { globalModels: saved, availableModels, settings: { source: "global", modelConfig: null, effectiveModels: saved } },
+    })));
+    for (const name of ["primary", "fallback", "primaryReasoningEffort", "fallbackReasoningEffort"]) expect(field(name).disabled).toBe(true);
+    await click('[name="inheritGlobal"]');
+    change("primaryReasoningEffort", "high");
+    await click('[name="inheritGlobal"]');
+    await click('[name="inheritGlobal"]');
+    expect(field("primaryReasoningEffort").value).toBe("high");
   });
 });

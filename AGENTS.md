@@ -11,7 +11,8 @@ Codrive is a local, single-user orchestration service that connects filesystem-b
 - `PackageVersionCheckScheduler` owns startup compensation, the persisted hourly npm check cadence, and live board status events; `PackageVersionService` owns npm access, validation, caching, and in-flight deduplication.
 - `SystemSettingsService` owns validated runtime concurrency plus global and project model configuration changes.
 - `src/infrastructure` owns filesystem persistence, App Server transport, and managed Skill/Hook installation.
-- `src/interfaces` owns the HTTP API, authenticated Socket.IO board transport, CLI, and local board.
+- `src/interfaces` owns the HTTP API, authenticated Socket.IO board transport, CLI, and local page entry.
+- `web/` 维护 React 看板、巡检、任务、里程碑、设置和资料界面。前端由 esbuild 构建进 npm 包。浏览器先读项目摘要，按当前范围读取任务、正文和报告；参见[实时同步](docs/architecture/realtime-sync.md)。
 - `skills` contains the product's installable Codex Skills.
 
 Project-level Codex turns decide which backlog tasks should start from current product, milestone, and repository facts. Milestone owners assess empty initial goals, new evidence, and final acceptance; discoveries and decisions are typed activities, not independent entities. Unresolved affected-task activities restrict dispatch and recovery while unrelated work continues. All selection, assessment, work, and Review conversations are visible and persistent under the project repository. See [Milestones and continuous planning](./docs/architecture/milestones.md). Codrive validates IDs, task availability, each project's concurrency budget, and the repository integration lease. Codex reevaluates task relationships during every selection.

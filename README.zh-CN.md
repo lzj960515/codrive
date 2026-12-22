@@ -48,7 +48,7 @@ codrive
 
 **在 Mac mini 上安装：** 将[Mac mini 安装与验收说明](./docs/operations/mac-mini-install.md)交给那台机器上的 AI，即可按步骤安装、检查 Codex、启动服务和配置 Slack。Slack 功能需要 Codrive **0.15.0+**。如果 `setup` 提示 Hook 待审阅，先在 Codex 完成 `/hooks` 审阅，再运行 `codrive doctor` 核实。
 
-需要你决定时，可以点击看板上的 **在此回复**，填写意见并发送到原对话。发送成功后弹窗关闭，任务继续执行；也可以使用旁边的对话入口查看完整上下文。
+需要你决定时，看板会展示 AI 提出的具体行动。点击选项即可回复，或在「其他意见」中输入你的想法。也可以直接打开对应的 Codex 对话。
 
 ## 巡检
 

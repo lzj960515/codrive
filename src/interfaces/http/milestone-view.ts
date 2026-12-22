@@ -3,14 +3,13 @@ import { projectMilestoneActivities } from "../../domain/milestone-activity.js";
 import type { Milestone, MilestoneActivity } from "../../domain/milestone.js";
 import type { Project, ProjectSnapshot } from "../../domain/types.js";
 import type { ProjectStore } from "../../infrastructure/project-store.js";
-import type { MilestoneView } from "./milestone-presenter.js";
 
 export function createMilestoneView(
   milestone: Milestone,
   activities: readonly MilestoneActivity[],
   taskCount: number,
   project: Project,
-): MilestoneView {
+) {
   const projection = projectMilestoneActivities(activities);
   const latest = projection.latestAssessment;
   const questions = projection.unresolvedActivities.flatMap(activity =>

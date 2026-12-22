@@ -17,7 +17,6 @@ import type {
   CreateProjectInput,
   Project,
   ProjectSnapshot,
-  InspectionReport,
   Task,
   TaskActivity,
   CreateTaskInput,
@@ -32,14 +31,15 @@ import { initializeStateDirectory } from "./state-schema.js";
 import { readTaskDocument } from "./task-document.js";
 import {
   assertCurrentMilestone,
-  isMilestoneActivity,
   assertCurrentEvent,
   assertCurrentProject,
   assertCurrentTask,
-  isTaskActivity,
 } from "./state-validation.js";
+import { ProjectHistory, ProjectReadIndex, type ProjectListing } from "./project-read-index.js";
 
 export class ProjectStore {
+  private readonly index = new ProjectReadIndex();
+  private readonly histories = new Map<string, ProjectHistory>();
   readonly projectsDirectory: string;
   private readonly eventListeners = new Set<(event: CodriveEvent) => void>();
   private initialization: Promise<void> | null = null;
@@ -124,6 +124,8 @@ export class ProjectStore {
         this.atomicWriteJson(this.taskPath(projectId, task.id), task),
       ),
     ]);
+    this.index.add({ project, tasks, milestones });
+    this.histories.set(projectId, new ProjectHistory());
     await this.appendEvent({
       schemaVersion: 1,
       eventId: randomUUID(),
@@ -199,14 +201,22 @@ export class ProjectStore {
     }
   }
 
+  async listProjectSummaries(): Promise<ProjectListing[]> {
+    await this.initialize();
+    return this.index.list();
+  }
+
+  async hasProject(projectId: string): Promise<boolean> {
+    await this.initialize();
+    return this.index.has(projectId);
+  }
+
   async findTask(taskId: string): Promise<{ project: Project; task: Task } | null> {
-    for (const snapshot of await this.listProjects()) {
-      const task = snapshot.tasks.find(({ id }) => id === taskId);
-      if (task) {
-        return { project: snapshot.project, task };
-      }
-    }
-    return null;
+    await this.initialize();
+    const project = this.index.owner("tasks", taskId);
+    if (!project) return null;
+    const task = assertCurrentTask(await this.readJson<Task>(this.taskPath(project.id, taskId)));
+    return { project, task };
   }
 
   async findTaskByTurnId(
@@ -310,14 +320,18 @@ export class ProjectStore {
       this.milestonePath(projectId, milestone.id),
       assertCurrentMilestone(milestone),
     );
+    this.index.saveMilestone(projectId, milestone.id);
   }
 
   async findMilestone(milestoneId: string): Promise<{ project: Project; milestone: Milestone } | null> {
-    for (const snapshot of await this.listProjects()) {
-      const milestone = snapshot.milestones.find(({ id }) => id === milestoneId);
-      if (milestone) return { project: snapshot.project, milestone };
-    }
-    return null;
+    await this.initialize();
+    const project = this.index.owner("milestones", milestoneId);
+    if (!project) return null;
+    const milestone = assertCurrentMilestone(
+      await this.readJson<Milestone>(this.milestonePath(project.id, milestoneId)),
+    );
+    if (milestone.projectId !== project.id) throw new Error("Milestone belongs to a different project");
+    return { project, milestone };
   }
 
   async findMilestoneByTurnId(turnId: string): Promise<{ project: Project; milestone: Milestone } | null> {
@@ -339,12 +353,9 @@ export class ProjectStore {
   }
 
   async listMilestoneActivities(projectId: string, milestoneId?: string): Promise<MilestoneActivity[]> {
-    const events = await this.readEvents(projectId);
-    return events.flatMap((event) => {
-      const activity = event.data?.milestoneActivity;
-      if (!isMilestoneActivity(activity)) return [];
-      return !milestoneId || activity.milestoneId === milestoneId ? [activity] : [];
-    });
+    await this.initialize();
+    const activities = this.histories.get(projectId)?.milestones ?? [];
+    return structuredClone(activities.filter(item => !milestoneId || item.milestoneId === milestoneId));
   }
 
   private async listMilestones(projectId: string): Promise<Milestone[]> {
@@ -386,6 +397,7 @@ export class ProjectStore {
       this.projectPath(project.id),
       assertCurrentProject(project),
     );
+    this.index.saveProject(project);
   }
 
   async saveTask(projectId: string, task: Task): Promise<void> {
@@ -393,6 +405,7 @@ export class ProjectStore {
       this.taskPath(projectId, task.id),
       assertCurrentTask(task),
     );
+    this.index.saveTask(task);
   }
 
   async appendEvent(
@@ -410,6 +423,7 @@ export class ProjectStore {
       `${JSON.stringify(storedEvent)}\n`,
       "utf8",
     );
+    this.histories.get(event.projectId)?.append(storedEvent);
     for (const listener of this.eventListeners) {
       listener(event);
     }
@@ -419,37 +433,22 @@ export class ProjectStore {
     projectId: string,
     taskId?: string,
   ): Promise<TaskActivity[]> {
-    const events = await this.readEvents(projectId);
-    return events
-      .filter(
-        (event) =>
-          event.type === "task.activity_recorded" &&
-          (!taskId || event.taskId === taskId),
-      )
-      .flatMap((event) => {
-        const activity = event.data?.activity;
-        return isTaskActivity(activity) ? [activity] : [];
-      })
-      .sort(
-        (left, right) =>
-          left.occurredAt.localeCompare(right.occurredAt) ||
-          left.id.localeCompare(right.id),
-      );
+    await this.initialize();
+    const activities = this.histories.get(projectId)?.taskActivities(taskId) ?? [];
+    return activities.sort(
+      (left, right) =>
+        left.occurredAt.localeCompare(right.occurredAt) ||
+        left.id.localeCompare(right.id),
+    );
   }
 
-  async listInspections(projectId: string): Promise<InspectionReport[]> {
-    const events = await this.readEvents(projectId);
-    const reports = new Map<string, InspectionReport>();
-    for (const event of events) {
-      if (event.type !== "project.inspection_recorded") continue;
-      const { date, markdown, taskIds } = event.data ?? {};
-      if (typeof date !== "string" || typeof markdown !== "string" ||
-        !Array.isArray(taskIds) || !taskIds.every((id) => typeof id === "string")) {
-        throw new Error("Invalid inspection report for " + projectId);
-      }
-      reports.set(date, { date, markdown, taskIds });
-    }
-    return [...reports.values()].sort((a, b) => b.date.localeCompare(a.date));
+  async readInspection(projectId: string, date?: string) {
+    await this.initialize();
+    const reports = this.histories.get(projectId)?.reports;
+    const dates = Array.from(reports?.keys() ?? []).sort().reverse();
+    const selected = date ?? dates[0];
+    const report = selected ? reports?.get(selected) : undefined;
+    return { dates, report: report ? structuredClone(report) : null };
   }
 
   async listProjectEvents(projectId: string): Promise<CodriveEvent[]> {
@@ -522,6 +521,7 @@ export class ProjectStore {
     const entries = await readdir(this.projectsDirectory, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.isDirectory()) {
+        this.histories.set(entry.name, new ProjectHistory());
         await this.rebuildSnapshots(entry.name);
         await this.reconcileProductDocument(entry.name);
       }
@@ -531,6 +531,7 @@ export class ProjectStore {
   private async reconcileProductDocument(projectId: string): Promise<void> {
     const snapshot = await this.getProject(projectId);
     if (!snapshot) return;
+    this.index.add(snapshot);
     const document = await this.readProductDocumentSnapshot(projectId);
     if (document.digest === snapshot.project.productFacts.digest) return;
 
@@ -583,6 +584,7 @@ export class ProjectStore {
       if (!line.trim()) continue;
       const event = JSON.parse(line) as CodriveEvent;
       assertCurrentEvent(event);
+      this.histories.get(projectId)!.append(event);
       if (event.state?.project) project = event.state.project;
       if (event.state?.milestone) {
         const milestone = assertCurrentMilestone(event.state.milestone);

@@ -2,6 +2,7 @@ import type {
   ExecutionStatus,
   Project,
   ProjectSnapshot,
+  Task,
 } from "./types.js";
 
 const archiveBlockingExecutionStatuses = new Set<ExecutionStatus>([
@@ -16,6 +17,14 @@ const archiveBlockingExecutionStatuses = new Set<ExecutionStatus>([
 export type ProjectArchiveBlocker =
   | { scope: "project"; status: ExecutionStatus }
   | { scope: "task"; taskId: string; taskTitle: string; status: ExecutionStatus };
+
+export function isActiveProjectTask({ status, currentExecution }: Task): boolean {
+  return Boolean(
+    ["investigating", "working", "reviewing", "integrating"].includes(status) &&
+    currentExecution &&
+    ["pending", "running", "retry_scheduled", "awaiting_report"].includes(currentExecution.status),
+  );
+}
 
 export function isProjectArchived(project: Project): boolean {
   return project.archivedAt !== undefined;

@@ -1,0 +1,146 @@
+/* 共用巡检页与浮层的色阶，颜色之外保留图标和文字。 */
+.inspection, .ir-calendar {
+  --ir-ink: #202927;
+  --ir-dim: #63716f;
+  --ir-line: #e3e9e6;
+  --ir-hover: #f2f6f4;
+  --ir-accent: #09634f;
+  --ir-tint: #eaf6f0;
+  --ir-ring: #75bda5;
+  color: var(--ir-ink);
+  font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+:is(.inspection,.ir-calendar) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  transition: background-color .13s, color .13s, border-color .13s;
+}
+:is(.inspection,.ir-calendar) svg { height: 16px; width: 16px; flex-shrink: 0; stroke-width: 1.8; }
+:is(.inspection,.ir-calendar) button:disabled { opacity: .4; cursor: default; }
+:is(.inspection,.ir-calendar) :is(button,a,summary):focus-visible { outline: 2px solid var(--ir-ring); outline-offset: -1px; }
+.ir { height: 100%; display: flex; flex-direction: column; min-width: 0; }
+.ir-toolbar, .ir-date, .ir-row-head, .ir-filters, .ir-meta, .ir-links, .ir-choices, .ir-source summary, .ir-state, .ir-links a {
+  display: flex; align-items: center;
+}
+.ir-toolbar { flex: none; gap: 18px; padding: 14px 26px; border-bottom: 1px solid var(--ir-line); }
+.ir-date { gap: 4px; }
+.ir-date button, .ir-back { height: 34px; min-width: 31px; color: var(--ir-dim); }
+.ir-date .ir-date-trigger { padding: 0 10px; color: var(--ir-ink); font-size: 14px; font-weight: 550; }
+.ir-date-trigger svg:first-child { color: var(--ir-accent); }
+.ir-date-trigger svg:last-child { width: 14px; color: var(--ir-dim); }
+.ir-totals { color: var(--ir-dim); font-size: 13px; padding-left: 18px; border-left: 1px solid var(--ir-line); }
+.ir-toolbar .ir-report-link { font-size: 13px; font-weight: 550; margin-left: auto; padding: 7px 12px; color: var(--ir-accent); border-color: #d3e1db; }
+.ir-report-link[aria-pressed=true], .ir-toolbar button:enabled:hover, .ir-links :is(a,button):hover { background: var(--ir-hover); }
+.ir-panels { display: flex; flex: 1; min-height: 0; }
+.ir-inbox { flex: none; width: clamp(306px,31%,390px); background: #fbfcfb; border-right: 1px solid var(--ir-line); display: flex; flex-direction: column; }
+.ir-filters { flex: none; gap: 4px; padding: 14px 12px; justify-content: space-between; }
+.ir-filters button { padding: 6px 9px; font-size: 13px; color: var(--ir-dim); gap: 5px; border-radius: 7px; white-space: nowrap; }
+.ir-filters button:hover { background: var(--ir-hover); }
+.ir-filters button[aria-pressed=true] { background: #e7eeea; color: #1e483f; font-weight: 600; }
+.ir-filters b { font-variant-numeric: tabular-nums; font-size: 11px; color: #90410c; background: #fcecd7; min-width: 18px; height: 18px; line-height: 18px; border-radius: 6px; }
+.ir-list, .ir-reader { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #d4ddda transparent; }
+.ir-list { min-height: 0; padding: 0 10px 24px; }
+.ir-list button {
+  display: block; width: 100%; padding: 14px; margin-bottom: 3px; text-align: left; border-radius: 10px;
+}
+.ir-list button:hover { background: var(--ir-hover); }
+.ir-list button[aria-pressed=true] { background: var(--ir-tint); border-color: #bcded0; }
+.ir-list button[aria-pressed=true] strong { color: #124f40; }
+.ir-list strong { display: block; font-weight: 530; font-size: 14px; line-height: 1.58; overflow-wrap: anywhere; }
+.ir-row-head { margin-bottom: 6px; justify-content: space-between; }
+.ir-state { gap: 6px; font-weight: 500; font-size: 12px; white-space: nowrap; color: var(--ir-dim); }
+.ir-state svg { width: 15px; height: 15px; stroke-width: 2; }
+.ir-state.waiting { color: #9a4a0a; }
+.ir-state.active { color: #315f9d; }
+.ir-state.done { color: var(--ir-accent); }
+.ir-state.blocked,.ir [role=alert] { color: #b44038; }
+.ir time { font-size: 12px; color: #707d79; font-variant-numeric: tabular-nums; }
+.ir-detail,.ir-reader { flex: 1; min-width: 0; height: 100%; }
+.ir-reader { background: white; }
+.ir-paper { max-width: 816px; padding: 27px clamp(24px,4.1cqw,60px) 54px; margin: auto; overflow-wrap: anywhere; }
+.ir-meta { gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--ir-dim); }
+.ir-meta .ir-state { font-size: 13px; }
+.ir-links { margin-left: auto; flex-wrap: wrap; gap: 4px; }
+.ir-links :is(a,button) { gap: 5px; font-size: 13px; color: var(--ir-dim); padding: 6px 8px; border-radius: 7px; text-decoration: none; }
+.ir-links svg { width: 15px; height: 15px; }
+.ir-paper > h2 { margin: 16px 0 20px; font-size: clamp(21px,2.1cqw,27px); line-height: 1.4; letter-spacing: -.025em; font-weight: 650; text-wrap: pretty; }
+.ir-prose.markdown-body { font-size: 15px; line-height: 1.89; color: #36433f; }
+.ir-prose :is(h1,h2,h3,h4) { font-family: inherit; letter-spacing: -.01em; line-height: 1.5; }
+.ir-prose.markdown-body p { margin: 0 0 1em; white-space: normal; }
+.ir-prose.markdown-body p:last-child { margin-bottom: 0; }
+.ir-prose strong { color: var(--ir-ink); font-weight: 620; }
+.ir-prose :is(ul,ol) { padding-left: 1.6em; }
+.ir-prose a { color: var(--ir-accent); text-decoration-color: #87b7a8; text-underline-offset: 4px; }
+.ir-prose a:hover { text-decoration-color: currentColor; }
+.ir-prose pre,.ir-prose table { display: block; max-width: 100%; overflow: auto; }
+.ir-prose :not(pre)>code { padding: 2px 5px; font-size: .9em; background: var(--ir-hover); border-radius: 4px; }
+.ir-prose blockquote { margin: 1em 0; padding: 0 14px; border-left: 3px solid #abcdbf; }
+.ir-reply { margin-top: 18px; }
+.ir-choices { flex-wrap: wrap; gap: 9px; margin-bottom: 13px; }
+.ir-choices button { padding: 10px 15px; text-align: left; color: #34433e; border-color: #d4dcd8; font-size: 14px; font-weight: 520; }
+.ir-choices button:hover { background: var(--ir-hover); }
+.ir-choices button:first-child,.ir-reply form button:enabled { background: var(--ir-accent); border-color: var(--ir-accent); color: white; }
+.ir-choices button:first-child:hover,.ir-reply form button:enabled:hover { background: #054d3c; }
+.ir-choices small { white-space: nowrap; font-size: 11px; background: #ffffff27; color: white; padding: 2px 6px; border-radius: 5px; }
+.ir-reply form { display: flex; align-items: flex-end; padding: 8px 9px 8px 14px; border-radius: 12px; border: 1px solid #d7dfdb; background: #fcfdfc; gap: 10px; }
+.ir-reply form:focus-within { background: white; border-color: #559a84; box-shadow: 0 0 0 3px #09756312; }
+.ir-reply textarea { font: inherit; line-height: 1.65; resize: vertical; background: transparent; color: inherit; border: 0; outline: none; flex: 1; min-width: 0; padding: 5px 0; min-height: 34px; max-height: 220px; field-sizing: content; }
+.ir-reply form button { width: 34px; height: 34px; background: #cfdbd6; border-radius: 9px; opacity: 1; color: white; }
+.ir-reply form button svg { width: 19px; height: 19px; stroke-width: 2.3; }
+.ir-source { border-top: 1px solid var(--ir-line); margin-top: 28px; }
+.ir-source summary { cursor: pointer; color: var(--ir-dim); font-size: 13px; gap: 8px; padding: 16px 0; }
+.ir-source summary::-webkit-details-marker { display: none; }
+.ir-source[open] summary svg:last-child { transform: rotate(180deg); }
+.ir-source .ir-prose.markdown-body { font-size: 14px; color: #51605c; }
+.ir-empty,.ir-loading,.ir-error { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 40px 20px; color: var(--ir-dim); font-size: 14px; flex: 1; }
+.ir-error button,.ir-empty button { color: var(--ir-accent); text-decoration: underline; }
+.ir-back.ir-back { display: none; }
+.ir-calendar { z-index: 120; padding: 16px; background: white; border: 1px solid var(--ir-line); border-radius: 15px; width: min(308px, 94vw); box-shadow: 0 12px 44px #14261e21,0 2px 6px #14261e09; }
+.ir-calendar .rdp-months { position: relative; }
+.ir-calendar .rdp-nav { display: flex; justify-content: space-between; position: absolute; top: 0; width: 100%; }
+.ir-calendar .rdp-month_caption { display: flex; gap: 6px; font-size: 14px; font-weight: 620; align-items: center; justify-content: center; height: 32px; margin-bottom: 8px; }
+.ir-calendar .rdp-nav button { height: 32px; width: 32px; }
+.ir-calendar .rdp-chevron { fill: currentColor; }
+.ir-calendar table { width: 100%; table-layout: fixed; border-spacing: 1px; text-align: center; }
+.ir-calendar th { padding: 6px 0; font-weight: 450; color: var(--ir-dim); font-size: 12px; }
+.ir-calendar td { padding: 0; }
+.ir-calendar .rdp-day_button { width: 100%; aspect-ratio: 1; font-weight: 520; font-variant-numeric: tabular-nums; }
+.ir-calendar .rdp-disabled button, .ir-calendar [aria-disabled=true] { color: #a8b1ad; cursor: default; font-weight: 400; opacity: 1; }
+.ir-calendar button:enabled:not([aria-disabled=true]):hover { background: var(--ir-hover); }
+.ir-calendar .rdp-selected button,.ir-calendar .rdp-selected button:enabled:hover { background: var(--ir-accent); color: white; }
+.ir-calendar-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ir-line); font-size: 12px; color: var(--ir-dim); }
+.ir-calendar-foot button { color: var(--ir-accent); padding: 4px; }
+@container (max-width: 760px) {
+  .ir-toolbar { padding: 10px 12px; gap: 5px; }
+  .ir-date { gap: 1px; }
+  .ir-date-trigger svg:first-child,.ir-totals { display: none; }
+  .ir-date .ir-date-trigger { padding-inline: 5px; gap: 2px; font-size: 13px; }
+  .ir-toolbar .ir-report-link { padding: 6px; gap: 4px; }
+  .ir-back.ir-back { display: inline-flex; }
+  .ir-inbox { width: 100%; }
+  .ir[data-mobile-list=false] .ir-inbox, .ir[data-mobile-list=true] .ir-detail, .ir[data-mobile-list=true] .ir-panels>.ir-empty { display: none; }
+  .ir-paper { padding: 16px 19px 36px; }
+  .ir-links :is(button,a) { padding: 5px 3px; font-size: 12px; }
+  .ir-meta { gap: 7px; }
+  .ir-choices button { min-height: 44px; }
+  .ir-reply textarea { font-size: 16px; }
+  .ir-filters { justify-content: flex-start; gap: 6px; }
+  .ir-filters button { min-height: 36px; }
+}
+@container (max-width: 375px) {
+  .ir-toolbar { gap: 1px; padding-inline: 7px; }
+  .ir-report-link svg, .ir-meta time { display: none; }
+  .ir-date button { min-width: 26px; }
+  .ir-filters { justify-content: space-between; padding-inline: 8px; gap: 1px; }
+  .ir-filters button { padding-inline: 7px; }
+}

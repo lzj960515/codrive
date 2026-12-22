@@ -92,13 +92,6 @@ describe("execution activity HTTP and realtime boundary", () => {
       threadId: "thread-live",
       turnId: "turn-live",
     });
-    const page = await server.inject({ method: "GET", url: "/" });
-    expect(page.body).toContain('socket.on("task:activity"');
-    expect(page.body).toContain('id="current-execution-activity"');
-    expect(page.body).toContain('aria-live="polite"');
-    expect(page.body).toContain("activity-roll-in");
-    expect(page.body).toContain("replaceChildren");
-    expect(page.body).toContain("等待下一条活动信号");
     socket = await openSocket(server);
     await expect(watch(socket, "watch:project", { projectId: snapshot.project.id }))
       .resolves.toEqual({ ok: true });

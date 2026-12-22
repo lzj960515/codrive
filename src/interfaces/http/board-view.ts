@@ -1,8 +1,34 @@
 import { projectDecisionReply } from "../../domain/decision-reply.js";
 import type { Milestone, MilestoneActivity } from "../../domain/milestone.js";
 import { createMilestoneView, milestoneTaskWait } from "./milestone-view.js";
-import type { ProjectSnapshot } from "../../domain/types.js";
+import { isActiveProjectTask } from "../../domain/project.js";
+import type { Project, ProjectSnapshot } from "../../domain/types.js";
 import { createTaskDisplay } from "./task-display.js";
+import type { ProjectListing } from "../../infrastructure/project-read-index.js";
+
+function projectSummary(project: Project, planningStatus: string, activeTasks: boolean) {
+  return {
+    id: project.id,
+    name: project.name,
+    status: project.status,
+    displayStatus: projectDisplayStatus(project, planningStatus, activeTasks),
+    scheduling: project.scheduling,
+    archivedAt: project.archivedAt ?? null,
+    updatedAt: project.updatedAt,
+  };
+}
+
+export function createBoardSummary(entries: ProjectListing[]) {
+  const rows = entries.map(entry => ({
+    project: projectSummary(entry.project, createPlanningView(entry.project).status, entry.hasActiveTasks),
+    taskCount: entry.taskCount,
+    milestoneCount: entry.milestoneCount,
+  }));
+  return {
+    projects: rows.filter(({ project }) => project.archivedAt === null),
+    archived: rows.filter(({ project }) => project.archivedAt !== null),
+  };
+}
 
 export function createBoardView(
   snapshots: ProjectSnapshot[],
@@ -10,29 +36,21 @@ export function createBoardView(
   milestoneActivities: ReadonlyMap<string, MilestoneActivity[]> = new Map(),
 ) {
   return snapshots.map(({ project, tasks, milestones }) => {
-    const planning = createPlanningView(project, tasks);
+    const planning = createPlanningView(project);
     const milestonesById = new Map(milestones.map(milestone => [milestone.id, milestone]));
     return {
       project: {
-        id: project.id,
-        name: project.name,
+        ...projectSummary(project, planning.status, tasks.some(isActiveProjectTask)),
         planningThreadId: project.planningThreadId ?? null,
-        status: project.status,
-        displayStatus: projectDisplayStatus(
-          project.archivedAt,
-          project.status,
-          project.scheduling,
-          planning.status,
-          tasks,
-        ),
-        scheduling: project.scheduling,
-        archivedAt: project.archivedAt ?? null,
         requestedAction: project.requestedAction,
         executionStatus: project.currentExecution?.status ?? null,
         cancellation: project.cancellation ?? null,
         attention: projectAttention(project),
-        planning,
-        updatedAt: project.updatedAt,
+        planning: {
+          ...planning,
+          blockingTaskIds: tasks.filter(task => ["waiting_for_input", "blocked"].includes(task.status))
+            .map(task => task.id),
+        },
       },
       milestones: milestones.map(milestone => createMilestoneView(
         milestone,
@@ -90,10 +108,7 @@ function taskMilestoneView(
   };
 }
 
-function createPlanningView(
-  project: ProjectSnapshot["project"],
-  tasks: ProjectSnapshot["tasks"],
-) {
+function createPlanningView(project: Project) {
   const execution = project.currentExecution;
   const result =
     execution?.action === "select_tasks" &&
@@ -121,11 +136,6 @@ function createPlanningView(
       : status,
     outcome: result?.outcome ?? null,
     selectedTaskIds: result?.taskIds ?? [],
-    blockingTaskIds: tasks
-      .filter(({ status: taskStatus }) =>
-        ["waiting_for_input", "blocked"].includes(taskStatus),
-      )
-      .map(({ id }) => id),
   };
 }
 
@@ -152,24 +162,12 @@ function projectAttention(project: ProjectSnapshot["project"]) {
 }
 
 function projectDisplayStatus(
-  archivedAt: string | undefined,
-  projectStatus: ProjectSnapshot["project"]["status"],
-  scheduling: ProjectSnapshot["project"]["scheduling"],
+  { archivedAt, status, scheduling }: Project,
   planningStatus: string,
-  tasks: ProjectSnapshot["tasks"],
+  activeTasks: boolean,
 ): string {
   if (archivedAt) return "archived";
-  if (projectStatus !== "active") return projectStatus;
-  const activeTasks = tasks.some(
-    ({ status, currentExecution }) =>
-      ["investigating", "working", "reviewing", "integrating"].includes(
-        status,
-      ) &&
-      currentExecution &&
-      ["pending", "running", "retry_scheduled", "awaiting_report"].includes(
-        currentExecution.status,
-      ),
-  );
+  if (status !== "active") return status;
   if (scheduling === "paused") return activeTasks ? "active_paused" : "paused";
   if (activeTasks) return "active";
   if (planningStatus === "retry_scheduled") return "retry_scheduled";

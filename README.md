@@ -48,7 +48,7 @@ Continue in conversation to add work, adjust plans, check progress, or pause sch
 
 **Installing on a Mac mini:** give the AI on that machine the [Mac mini installation and acceptance guide](./docs/operations/mac-mini-install.md). It covers Codex readiness, installation, startup, Slack configuration, and verification. Slack support requires Codrive **0.15.0+**. If setup reports pending Hook review, review `/hooks` in Codex and rerun `codrive doctor`.
 
-When a decision is needed, choose **Reply here** on the board to send your answer to the original conversation. The dialog closes after a successful send and execution continues. The adjacent conversation link remains available for the full context.
+Choose a suggested action or type your own reply directly below the question. You can also open the original Codex conversation.
 
 ## Slack
 

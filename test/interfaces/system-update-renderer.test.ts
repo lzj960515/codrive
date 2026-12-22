@@ -1,119 +1,64 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SystemUpdate } from "../../web/settings.js";
+import type { SystemUpdateService } from "../../src/application/system-update-service.js";
 
-import { createSystemUpdateRenderer } from "../../src/interfaces/http/system-update-renderer.js";
+type System = Awaited<ReturnType<SystemUpdateService["read"]>>;
 
-describe("SystemUpdateRenderer", () => {
-  it("renders a missing Hook independently without treating rendering as a read failure", () => {
-    const view = createView();
-
-    const result = view.render(systemUpdate("current", "missing"), null);
-
-    expect(result).toEqual({ shouldPoll: false, resourcesInstalled: false });
-    expect(view.element("update-skills").textContent).toBe("4 / 4 已对齐");
-    expect(view.element("update-hook").textContent).toBe("待补齐");
-    expect(view.element("update-summary").textContent).toBe(
-      "Codrive 已安装；需要从当前包补齐 1 个托管 Hook。",
-    );
-    expect(view.element("update-primary").textContent).toBe("补齐托管资源");
-    expect(view.element("update-primary").disabled).toBe(false);
-    expect(view.element("update-status").textContent).toBe("");
+describe("系统更新", () => {
+  let root: ReturnType<typeof createRoot>;
+  const element = (id: string) => document.getElementById("update-" + id)!;
+  const render = (system: System) => act(() => root.render(createElement(SystemUpdate, {system, refreshSystem: vi.fn()})));
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    root = createRoot(document.body.appendChild(document.createElement("div")));
   });
-
-  it("shows both resources as current and disables the completed action", () => {
-    const view = createView();
-
-    view.render(systemUpdate("current", "current"), null);
-
-    expect(view.element("update-skills").textContent).toBe("4 / 4 已对齐");
-    expect(view.element("update-hook").textContent).toBe("1 / 1 已启用");
-    expect(view.element("update-primary").textContent).toBe("已是最新版");
-    expect(view.element("update-primary").disabled).toBe(true);
+  afterEach(() => {
+    act(() => root.unmount());
+    document.body.replaceChildren();
+    vi.unstubAllGlobals();
   });
-
-  it("prompts for Codex review after the managed Hook files are installed", () => {
-    const view = createView();
-
-    view.render(systemUpdate("current", "current", "review_required"), null);
-
-    expect(view.element("update-hook").textContent).toBe("待 Codex 信任");
-    expect(view.element("update-trigger-copy").textContent).toBe(
-      "Codex Hook 待审核启用",
-    );
-    expect(view.element("update-trigger").dataset.state).toBe("attention");
-    expect(view.element("update-hook-trust").hidden).toBe(false);
-    expect(view.element("update-hook-trust").innerHTML).toContain("/hooks");
-    expect(view.element("update-summary").textContent).toContain(
-      "托管 Hook 已安装",
-    );
-    expect(view.element("update-primary").disabled).toBe(true);
+  it("单独缺少 Hook 时可以同步托管资源", () => {
+    render(systemUpdate("current", "missing"));
+    expect(element("skills").textContent).toContain("4");
+    expect(element("hook").textContent).toContain("待补齐");
+    expect(element("primary").textContent).toBe("补齐托管资源");
+    expect(element("primary").hasAttribute("disabled")).toBe(false);
   });
-
-  it("identifies a Hook conflict without collapsing it into the Skill state", () => {
-    const view = createView();
-
-    view.render(systemUpdate("current", "conflict"), null);
-
-    expect(view.element("update-skills").textContent).toBe("4 / 4 已对齐");
-    expect(view.element("update-hook").textContent).toBe("存在冲突");
-    expect(view.element("update-conflict").innerHTML).toContain(
-      "保留了本地 Codex Hook",
-    );
-    expect(view.element("update-primary").disabled).toBe(true);
+  it("当前版本且资源完整时不重复升级", () => {
+    render(systemUpdate("current", "current"));
+    expect(element("hook").textContent).toContain("已启用");
+    expect(element("primary").textContent).toBe("已是最新版");
+    expect(element("primary").hasAttribute("disabled")).toBe(true);
   });
-
-  it.each([
-    ["stopping", "正在停止旧服务", "42%"],
-    ["migrating", "正在迁移本地状态", "58%"],
-  ] as const)("renders the active %s upgrade phase", (phase, copy, progress) => {
-    const view = createView();
+  it("已安装但未信任时指引审核", () => {
+    render(systemUpdate("current", "current", "review_required"));
+    expect(element("hook").textContent).toContain("待 Codex 信任");
+    expect(element("trigger").dataset.state).toBe("attention");
+    expect(element("hook-trust").textContent).toContain("/hooks");
+    expect(element("primary").hasAttribute("disabled")).toBe(true);
+  });
+  it("冲突时保留本地 Hook 并显示冲突路径", () => {
+    render(systemUpdate("current", "conflict"));
+    expect(element("skills").textContent).toContain("4");
+    expect(element("hook").textContent).toContain("存在冲突");
+    expect(element("conflict").textContent).toContain("/hooks.json");
+    expect(element("primary").hasAttribute("disabled")).toBe(true);
+  });
+  it.each([["stopping", "正在停止旧服务"], ["migrating", "正在迁移本地状态"]] as const)("展示 %s 更新进度并锁定操作", (phase, title) => {
+    const current = systemUpdate("current", "current");
     const updatedAt = "2026-08-17T01:00:00.000Z";
-    const update = {
-      ...systemUpdate("current", "current"),
-      upgrade: {
-        targetVersion: "0.8.0",
-        phase,
-        updatedAt,
-        phaseStartedAt: { [phase]: updatedAt },
-      },
-    };
-
-    const result = view.render(update, null);
-
-    expect(result.shouldPoll).toBe(true);
-    expect(view.element("update-trigger-copy").textContent).toBe(copy);
-    expect(view.element("update-phase").textContent).toBe(copy);
-    expect(view.element("update-progress-bar").style.width).toBe(progress);
-    expect(view.element("update-progress").dataset.phase).toBe(phase);
-    expect(view.element("update-timeline").innerHTML).toContain(copy);
-    expect(view.element("update-primary").disabled).toBe(true);
+    render({...current, upgrade: {
+      operationId: "upgrade", startedAt: updatedAt, targetVersion: "0.8.0", phase, updatedAt,
+      phaseStartedAt: { [phase]: updatedAt },
+    }});
+    expect(element("trigger").textContent).toContain(title);
+    expect(element("timeline").textContent).toContain(title);
+    expect(element("primary").hasAttribute("disabled")).toBe(true);
   });
 });
-
-function createView() {
-  const elements = new Map<string, FakeElement>();
-  const element = (id: string) => {
-    let found = elements.get(id);
-    if (!found) {
-      found = new FakeElement();
-      elements.set(id, found);
-    }
-    return found;
-  };
-  return {
-    element,
-    render: createSystemUpdateRenderer({
-      getElementById: (id) => element(id),
-      label: (state) => ({
-        missing: "待补齐",
-        outdated: "待同步",
-        current: "已对齐",
-        conflict: "存在冲突",
-      })[state] ?? state,
-      formatTime: (value) => value ?? "—",
-      escapeHtml: (value) => String(value),
-    }),
-  };
-}
 
 function systemUpdate(
   skillState: "missing" | "outdated" | "current" | "conflict",
@@ -124,7 +69,7 @@ function systemUpdate(
     | "disabled"
     | "missing"
     | "unavailable" = "ready",
-) {
+): System {
   const resourcesState = [skillState, hookState].includes("conflict")
     ? "conflict"
     : [skillState, hookState].includes("missing")
@@ -139,7 +84,7 @@ function systemUpdate(
     managedSkillCount: 4,
     conflictPaths: skillState === "conflict" ? ["/skills/codrive-task"] : [],
   };
-  const hook = {
+  const hook: System["resources"]["hook"] = {
     state: hookState,
     bundledVersion: "0.7.1",
     installedVersion: hookState === "missing" ? null : "0.7.1",
@@ -171,13 +116,4 @@ function systemUpdate(
       definitionCount: hookRuntimeState === "missing" ? 3 : 4,
     },
   };
-}
-
-class FakeElement {
-  textContent = "";
-  innerHTML = "";
-  hidden = false;
-  disabled = false;
-  readonly dataset: Record<string, string> = {};
-  readonly style = { width: "" };
 }

@@ -807,6 +807,15 @@ describe("HTTP API", () => {
     await settleRealtime();
     expect(alphaProjectEvents).toHaveLength(3);
     expect(alphaTaskEvents).toHaveLength(1);
+
+    // 当天没有任务也要通知打开该项目的页面，正文和任务仍按需读取。
+    await command({ type: "project.record_inspection", payload: {
+      projectId: beta.project.id, date: "2026-12-22", markdown: "本日没有异常。", tasks: [],
+    } });
+    await vi.waitFor(() => expect(betaProjectEvents).toEqual([
+      { projectId: beta.project.id, inspectionDate: "2026-12-22" },
+    ]));
+    expect(betaTaskEvents).toEqual([]);
   });
 
   it("provides scoped board snapshots and removes the SSE surface", async () => {
@@ -834,19 +843,47 @@ describe("HTTP API", () => {
     });
     expect(missing.statusCode).toBe(404);
     expect(oldEvents.statusCode).toBe(404);
-    expect(page.body).toContain('<script src="/socket.io/socket.io.js"></script>');
-    expect(page.body).toContain('socket.on("project:changed"');
-    expect(page.body).toContain('socket.on("task:changed"');
-    expect(page.body).toContain('socket.on("system:changed"');
-    expect(page.body).toContain('socket.on("projects:changed"');
-    expect(page.body).toContain('"/api/board/projects/"');
-    expect(page.body).toContain("captureViewState");
-    expect(page.body).toContain("refreshRealtimeScopes");
-    expect(page.body).toContain("createRealtimeWatchCoordinator");
-    expect(page.body).not.toContain("new EventSource");
-    expect(page.body).not.toContain("window.location.reload");
-    const inlineScript = page.body.match(/<script>([\s\S]*)<\/script>/)?.[1];
-    expect(() => new Function(inlineScript ?? "")).not.toThrow();
+    expect(page.statusCode).toBe(200);
+  });
+
+  it("项目目录按归档状态分组，保留计数与当前状态，任务内容按需读取", async () => {
+    const headers = { "x-codrive-token": "secret" };
+    const summary = async () => (await server.inject({ url: "/api/board/summary", headers })).json();
+    const { project, tasks } = await store.createProject({
+      name: "巡检项目", repositoryPath: testRepositoryPath, defaultBranch: "main",
+      productDocument: "# 业务背景",
+      tasks: [{ title: "原任务", description: "仅在任务视图显示", acceptanceCriteria: [] }],
+      milestones: [{ title: "目标", description: "说明", acceptanceCriteria: [] }],
+    });
+    const other = await store.createProject({
+      name: "历史", repositoryPath: "/workspace/history", defaultBranch: "main",
+      productDocument: "# 历史", tasks: [],
+    });
+    await store.saveProject({ ...other.project, scheduling: "paused", archivedAt: other.project.createdAt });
+    expect(await summary()).toEqual({
+      projects: [{
+        project: { id: project.id, name: project.name, status: "active", scheduling: "running",
+          displayStatus: "selecting_tasks", archivedAt: null, updatedAt: project.updatedAt },
+        taskCount: 1, milestoneCount: 1,
+      }],
+      archived: [{
+        project: { id: other.project.id, name: other.project.name, status: "active", scheduling: "paused",
+          displayStatus: "archived", archivedAt: other.project.createdAt, updatedAt: other.project.updatedAt },
+        taskCount: 0, milestoneCount: 0,
+      }],
+    });
+    const [added] = await store.addTasks(project.id, [
+      { title: "新任务", description: "新任务正文", acceptanceCriteria: [] },
+    ]);
+    await store.saveTask(project.id, { ...tasks[0]!, status: "working", currentExecution: {
+      action: "work", status: "running", attemptId: "a", reportOpportunityId: "r",
+      modelRouting: testModelRouting(), startedAt: project.createdAt,
+    } });
+    expect((await summary()).projects).toMatchObject([{ project: { displayStatus: "active" }, taskCount: 2 }]);
+    const current = await server.inject({ url: "/api/board/projects/" + project.id, headers });
+    expect(current.json().tasks.map((task: { title: string }) => task.title)).toEqual(["原任务", "新任务"]);
+    const detail = await server.inject({ url: "/api/tasks/" + added!.id, headers });
+    expect(detail.json().task.description).toEqual("新任务正文");
   });
 
   it("archives projects behind an explicit board boundary and restores them paused", async () => {
@@ -943,7 +980,6 @@ describe("HTTP API", () => {
       url: "/api/board/archived",
       headers: { "x-codrive-token": "secret" },
     });
-    const page = await server.inject({ method: "GET", url: "/" });
 
     expect(restored.json()).toMatchObject({
       id: hidden.project.id,
@@ -953,12 +989,6 @@ describe("HTTP API", () => {
     expect(restoredAgain.json()).toEqual(restored.json());
     expect(currentBoard.json()).toHaveLength(2);
     expect(emptyArchive.json()).toEqual({ count: 0, projects: [] });
-    expect(page.body).toContain('id="archived-projects-trigger"');
-    expect(page.body).toContain('id="project-archive-dialog"');
-    expect(page.body).toContain('api("/api/board/archived")');
-    expect(page.body).toContain('action: "archive"');
-    expect(page.body).toContain('action: "unarchive"');
-    expect(page.body).toContain("可恢复并保留本地数据");
     expect(
       (await store.listProjectEvents(hidden.project.id))
         .filter(({ type }) => ["project.archived", "project.unarchived"].includes(type))
@@ -1055,17 +1085,8 @@ describe("HTTP API", () => {
       },
     });
     expect(page.statusCode).toBe(200);
-    expect(page.body).toContain("运行设置");
-    expect(page.body).toContain("每个项目的并发任务数");
-    expect(page.body).toContain("默认模型");
-    expect(page.body).toContain("备用模型");
     expect(current.json()).not.toHaveProperty("semanticAtlas");
     expect(updated.json()).not.toHaveProperty("semanticAtlas");
-    expect(page.body).not.toContain("Semantic Atlas");
-    expect(page.body).not.toContain("semanticAtlasAutomaticMaintenance");
-    const clientScript = page.body.match(/<script>([\s\S]+)<\/script>/)?.[1];
-    expect(clientScript).toBeDefined();
-    expect(() => new Function(clientScript!)).not.toThrow();
   });
 
   it("reads, updates, and clears a project's model override", async () => {
@@ -1097,6 +1118,7 @@ describe("HTTP API", () => {
       url: `/projects/${created.project.id}`,
     });
 
+    expect(page.statusCode).toBe(200);
     expect(inherited.statusCode).toBe(200);
     expect(inherited.json()).toMatchObject({
       settings: {
@@ -1121,9 +1143,6 @@ describe("HTTP API", () => {
     expect(cleared.json()).toMatchObject({
       settings: { modelConfig: null, source: "global" },
     });
-    expect(page.body).toContain('id="project-model-form"');
-    expect(page.body).toContain("继承全局设置");
-    expect(page.body).toContain('command("project.update_settings"');
   });
 
   it("projects exact terminal timestamps for completed and cancelled sorting", async () => {
@@ -2098,7 +2117,6 @@ describe("HTTP API", () => {
       url: "/api/board",
       headers: { "x-codrive-token": "secret" },
     });
-    const page = await server.inject({ method: "GET", url: "/" });
 
     expect(board.json()[0].project).toMatchObject({
       status: "idle",
@@ -2106,7 +2124,6 @@ describe("HTTP API", () => {
       displayStatus: "idle",
       planning: { status: "idle" },
     });
-    expect(page.body).toContain('idle: "当前无待办"');
   });
 
   it("exposes registered product information and the complete planning notice", async () => {
@@ -2176,14 +2193,9 @@ describe("HTTP API", () => {
     expect(detail.json().project).not.toHaveProperty("contextNotes");
     expect(missing.statusCode).toBe(404);
     expect(page.statusCode).toBe(200);
-    expect(page.body).toContain("项目资料");
-    expect(page.body).toContain("产品文档");
-    expect(page.body).not.toContain("<span>当前执行</span>");
-    expect(page.body).not.toContain("<span>产品上下文</span>");
-    expect(page.body).not.toContain("调度说明");
   });
 
-  it("returns a human-facing board projection without a Web answer form", async () => {
+  it("keeps task data in the authenticated projection rather than the HTML shell", async () => {
     const created = await store.createProject({
       name: "Game",
       repositoryPath: "/workspace/game",
@@ -2282,86 +2294,8 @@ describe("HTTP API", () => {
       currentDecisionRequest: null,
     });
     expect(page.body).toContain('lang="zh-CN"');
-    expect(page.body).toContain("产品工作台");
-    expect(page.body).toContain("告诉 Codex 你的想法");
-    expect(page.body).toContain("用 Codrive 的方式帮我做一个经营太空货运公司的游戏");
-    expect(page.body).toContain("Codrive 更新");
-    expect(page.body).toContain("数据保存在本机");
-    expect(page.body).toContain('aria-label="当前执行"');
-    expect(page.body).toContain("打开对话");
-    expect(page.body).toContain("前往回复");
-    expect(page.body).toContain("前往对应对话回复");
-    expect(page.body).toContain("data-activity-thread");
-    expect(page.body).toContain("历史决定请求");
-    expect(page.body).not.toContain("任务对话</span>");
-    expect(page.body).not.toContain("审查对话</span>");
-    expect(page.body).toContain('id="project-sidebar"');
-    expect(page.body).toContain("codrive.project-order.v1");
-    expect(page.body).toContain("data-project-drag");
-    expect(page.body).toContain("dragstart");
-    expect(page.body).toContain("moveProjectInOrder");
-    expect(page.body).toContain('id="task-detail"');
-    expect(page.body).toContain("data-copy-task-id");
-    expect(page.body).toContain("navigator.clipboard.writeText(task.id)");
-    expect(page.body).toContain("复制任务 ID");
-    expect(page.body).toContain("取消理由");
-    expect(page.body).toContain("data-cancel-task");
-    expect(page.body).not.toContain('data-project-action="cancel"');
-    expect(page.body).toContain('id="mobile-projects"');
-    expect(page.body).toContain("验收标准");
-    expect(page.body).toContain("进展记录");
-    expect(page.body).toContain("查看更早进展");
-    expect(page.body).toContain("data-reveal-activities");
-    expect(page.body).toContain(
-      'aria-controls="task-activity-timeline"',
-    );
-    expect(page.body).toContain("taskActivityHistory.revealEarlier");
-    expect(page.body).toContain("请求决定");
-    expect(page.body).toContain("提前继续");
-    expect(page.body).toContain("重新安排");
-    expect(page.body).toContain('timeZoneName: "short"');
-    expect(page.body).toContain("new Date(localValue).toISOString()");
-    expect(page.body).toContain('class="settings-header"');
-    expect(page.body).not.toContain("Runtime controls");
-    expect(page.body).not.toContain("本机运行时");
-    expect(page.body).toContain(
-      ".task-detail-content { width: 100%; max-width: 100%;",
-    );
-    expect(page.body).toContain("overflow-x: hidden; overflow-y: auto;");
-    expect(page.body).toContain(
-      'scrollIntoView({ block: "end", inline: "nearest" })',
-    );
-    expect(page.body).not.toContain("最新进展");
-    expect(page.body).not.toContain("当前进展");
-    expect(page.body).toContain("selectedTaskId");
-    expect(page.body).toContain("data-task");
-    expect(page.body).toContain("data-task-sort");
-    expect(page.body).toContain("sortTerminalTasks");
-    expect(page.body).toContain('id="update-dialog"');
-    expect(page.body).toContain('id="update-primary"');
-    expect(page.body).toContain('id="update-trigger"');
-    expect(page.body).toContain('id="update-skills"');
-    expect(page.body).toContain('id="update-hook"');
-    expect(page.body).not.toContain('id="update-resources"');
-    expect(page.body).toContain('/api/system');
-    expect(page.body).toContain('system.install_resources');
-    expect(page.body).toContain('system.start_upgrade');
-    expect(page.body).toContain('system.check_for_updates');
-    expect(page.body).toContain("Codrive 与托管资源已对齐");
-    expect(page.body).toContain("4 个托管 Skills、1 个托管 Hook");
-    expect(page.body).not.toContain("hookNeedsTrust");
-    expect(page.body).toContain("Codrive 正在重启，页面会自动恢复连接");
-    expect(page.body).toContain('id="update-timeline"');
-    expect(page.body).not.toContain('codrive:skills-dismissed');
-    expect(page.body).not.toContain("Codrive 设置有更新");
-    expect(page.body).not.toContain("project-strip");
-    expect(page.body).not.toContain("$codrive-forge");
-    expect(page.body).not.toContain("No projects yet");
-    expect(page.body).not.toContain("State stays on this Mac");
-    expect(page.body).not.toContain("Product workbench");
-    expect(page.body).not.toContain("data-context");
-    expect(page.body.match(/<textarea\b/g)).toHaveLength(1);
-    expect(page.body).toContain('id="decision-reply-message"');
+    expect(page.body).toContain('src="/assets/board.js"');
+    expect(page.body).not.toContain("The flight loop is implemented");
   });
 
   it("shows an integrate candidate waiting for the repository lease", async () => {
@@ -2425,7 +2359,6 @@ describe("HTTP API", () => {
       url: `/api/tasks/${waitingTask.id}`,
       headers: { "x-codrive-token": "secret" },
     });
-    const page = await server.inject({ method: "GET", url: "/" });
     const waitingBoardTask = board
       .json()
       .flatMap(({ tasks }: ProjectSnapshot) => tasks)
@@ -2453,8 +2386,6 @@ describe("HTTP API", () => {
           "「I2.2 migrate influencer reads」完成合入后，本任务将自动开始合入。",
       },
     });
-    expect(page.body).toContain('waiting_for_integration: "等待合入"');
-    expect(page.body).toContain("task.integrationWait?.message");
 
     await store.saveTask(waitingProject.project.id, {
       ...waitingTask,

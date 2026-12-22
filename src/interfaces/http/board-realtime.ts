@@ -15,7 +15,7 @@ import type { ProjectStore } from "../../infrastructure/project-store.js";
 
 interface ServerToClientEvents {
   "projects:changed": (event: { projectId: string }) => void;
-  "project:changed": (event: { projectId: string }) => void;
+  "project:changed": (event: { projectId: string; inspectionDate?: string }) => void;
   "task:changed": (event: { projectId: string; taskId: string }) => void;
   "task:activity": (event: ExecutionActivityUpdate) => void;
   "system:changed": (event: Record<string, never>) => void;
@@ -130,7 +130,7 @@ export class BoardRealtimeGateway {
     socket.on("watch:project", (request, acknowledge) => {
       this.enqueue(socket, acknowledge, async () => {
         const { projectId } = projectRequestSchema.parse(request);
-        if (!(await this.options.store.getProject(projectId))) {
+        if (!(await this.options.store.hasProject(projectId))) {
           throw new Error("Project not found");
         }
         await this.replaceProjectWatch(socket, projectId);
@@ -246,6 +246,8 @@ export class BoardRealtimeGateway {
     }
     this.io.to(projectRoom(event.projectId)).emit("project:changed", {
       projectId: event.projectId,
+      ...(event.type === "project.inspection_recorded" && typeof event.data?.date === "string"
+        ? { inspectionDate: event.data.date } : {}),
     });
     if (event.taskId) {
       this.io.to(taskRoom(event.taskId)).emit("task:changed", {

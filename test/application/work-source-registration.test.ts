@@ -122,6 +122,10 @@ describe("external work registration", () => {
       dates: ["2026-12-23", "2026-12-22", "2026-12-21"], report: repeated.json(),
     });
     expect((await read("?date=2026-12-21")).json().report).toEqual(quiet.json());
+    const restored = new ProjectStore(store.stateDirectory);
+    expect(await restored.readInspection(projectId, "2026-12-22")).toEqual({
+      dates: ["2026-12-23", "2026-12-22", "2026-12-21"], report: first.json(),
+    });
     expect((await store.getProject(projectId))?.tasks).toHaveLength(2);
   });
 

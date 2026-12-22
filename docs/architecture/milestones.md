@@ -44,15 +44,15 @@ Persist the affecting activity before interrupting an in-flight task. Dispatch, 
 
 ## Replying to a current decision
 
-The board's **在此回复** action sends one human answer to the existing task,
-project-selection, or milestone-assessment conversation. `decision.reply` carries
+看板在当前问题下展示 AI 根据具体业务提出的行动，首选项标为推荐。点击后按选项原文回复。其他意见可直接输入，也可以进入对应的 Codex 会话。开放问题仅提供输入框。历史活动沿用原始文字。
+`decision.reply` carries
 `scope`, the owner `id`, the current `reportOpportunityId`, and `message`.
 The serialized workflow validates that the decision is still current and its
 previous turn has ended, then applies the existing scheduling and model rules.
 A task keeps its attempt and action with a new report opportunity; planning and
 assessment start a new attempt in their existing conversation. Historical or
 superseded questions do not offer this action. Failed sends retain the original
-waiting state and the dialog input; successful sends close the dialog.
+waiting state and the draft. Successful sends continue in the same conversation.
 
 Codrive unsubscribes after a managed turn actually completes, fails, or is
 interrupted. Its own App Server uses `thread_unload_delay_secs=0`; per-conversation
@@ -94,11 +94,7 @@ The four managed Skills remain the entry points: Forge registers product goals, 
 ## Project workspace
 
 The task tab retains all task states, including completed and cancelled work.
-One row of cards offers only active milestones as filters. With no selected card,
-the board shows every project task, including independent tasks and tasks from
-completed milestones. Reset clears the filter. Each card keeps its title, status,
-and summary; a separate detail link beside the title opens the familiar side panel
-without changing the filter. Selecting a milestone includes all its task states.
+活动中的里程碑可以筛选任务，选择全部时展示当前项目全部任务。选中后可打开里程碑详情。默认隐藏空列，可勾选「显示空列」查看完整流程。
 
 The milestone tab lists all goals with active and completed filters. Its detail
 shows the goal, acceptance criteria, current questions, evidence, and every
