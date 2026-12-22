@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { ScopePicker } from "./inspection-scope";
 import { api, Decision, Markdown } from "./shared";
 import * as Popover from "@radix-ui/react-popover";
 import { DayPicker } from "react-day-picker";
@@ -311,6 +312,7 @@ export default function Inspections(view: ViewProps) {
       <div className="ir-empty">
         <Inbox />
         暂无巡检报告
+        <ScopePicker projectId={snapshot.project.id} />
       </div>
     );
   const day = report?.date ?? data.dates[0]!;
@@ -349,6 +351,7 @@ export default function Inspections(view: ViewProps) {
             {reportOpen ? "返回任务" : "巡检日报"}
           </button>
         )}
+        <ScopePicker projectId={snapshot.project.id} />
       </div>
       {warning}
       {!report ? (

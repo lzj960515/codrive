@@ -84,6 +84,12 @@ The four managed Skills remain the entry points: Forge registers product goals, 
 
 ## 巡检任务
 
+项目可在仓库的 `docs/inspection-scope.md` 列出可选业务。二级标题划分组，每行用 `- [x] **业务名** 说明` 或 `- [ ] **业务名** 说明`，业务名全文件唯一。没有清单的项目沿用原界面。
+
+在巡检页打开「巡检范围」，按业务勾选并保存。页面通过 `/api/projects/:projectId/inspection-scope` 读取清单，提交所选业务名和读取时的内容摘要。服务按登记的仓库路径定位文件，只替换复选框标记。若清单已更新，重新加载后再选。
+
+定时巡检技能在每轮开始时读取该项目的清单，筛选本轮检查对象和待登记问题。保存范围不改写日报、既有任务或运行中的巡检。清单属于项目文件，保存后由本地工作副本直接使用，Codrive 不提交 Git。
+
 定时检查由 Codex 发起。每轮用 `codrive-work inspection` 调用 `project.record_inspection`，一次提交计划日期 `date`、报告正文 `markdown` 和本轮任务 `tasks`。服务把报告和本轮新建的任务 ID 写入项目事件 `project.inspection_recorded`。报告可以没有任务。来源为 `inspection`，使用日期作为同批请求的标识，不带 Slack 回执。不同日期的发现各自建单，旧任务保留原始来源。
 
 打开项目的 **巡检** 页，按日期查阅报告和本轮发现。列表使用原任务的当前状态，待决定项排在前面。正文和问题由 AI 使用 Markdown 说明原业务需求、实际影响、建议及本次授权的边界。可直接选择推荐操作、补充意见或打开 Codex 主会话。原任务活动保留技术证据。独立审查另有对话。

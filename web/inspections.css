@@ -144,3 +144,70 @@
   .ir-filters { justify-content: space-between; padding-inline: 8px; gap: 1px; }
   .ir-filters button { padding-inline: 7px; }
 }
+
+.inspection .scope-trigger {
+  font-size: 13px; font-weight: 550; padding: 6px 10px; color: var(--ir-accent);
+  border-color: #d3e1db; white-space: nowrap; text-decoration: none;
+}
+.ir-toolbar :not(.ir-report-link) + .scope-trigger { margin-left: auto; }
+.ir-toolbar .ir-report-link + .scope-trigger { margin-left: -10px; }
+.scope-trigger b,.scope-dialog nav b {
+  border-radius: 5px; color: var(--ir-accent); background: var(--ir-tint);
+  font-size: 12px; padding: 1px 6px; font-weight: 600;
+}
+.scope-dialog {
+  width: min(760px, 94vw); height: min(690px, 91dvh); max-height: 94dvh;
+  border: 0; border-radius: 18px; color: var(--ir-ink); padding: 0;
+  box-shadow: 0 22px 80px #172a2538; text-align: left;
+}
+.scope-dialog[open] { display: flex; flex-direction: column; }
+.scope-dialog::backdrop { background: #14272159; }
+.scope-dialog header,.scope-dialog footer { display: flex; align-items: center; gap: 10px; padding: 17px 24px; }
+.scope-dialog header { justify-content: space-between; border-bottom: 1px solid var(--ir-line); }
+.scope-dialog h2 { margin: 0 0 4px; font-size: 19px; letter-spacing: .01em; }
+.scope-dialog p,.scope-dialog small,.scope-dialog footer span { margin: 0; color: var(--ir-dim); font-size: 13px; }
+.scope-dialog button { padding: 8px 12px; text-decoration: none; }
+.scope-dialog button:enabled:hover,.scope-dialog label:hover { background: var(--ir-hover); }
+.scope-dialog header button { padding: 9px; }
+.scope-dialog header svg { height: 19px; width: 19px; }
+.scope-body { display: flex; min-height: 0; flex: 1; }
+.scope-body nav {
+  width: 202px; flex: none; background: #f8faf9; border-right: 1px solid var(--ir-line);
+  overflow-y: auto; padding: 14px 10px;
+}
+.scope-body nav button { justify-content: space-between; width: 100%; padding: 11px 12px; margin-bottom: 3px; }
+.scope-body nav b:empty,.scope-body select { display: none; }
+.scope-body nav button[aria-pressed=true] { color: var(--ir-accent); background: #e3f1eb; font-weight: 600; }
+.scope-body nav button[aria-pressed=true] b { background: var(--ir-accent); color: white; }
+.scope-body section { flex: 1; padding: 12px 16px; overflow-y: auto; overscroll-behavior: contain; }
+.scope-body label {
+  display: flex; align-items: flex-start; padding: 12px 11px; cursor: pointer;
+  border-radius: 10px; gap: 12px;
+}
+.scope-body input { width: 17px; height: 17px; margin: 3px 0 0; flex: none; accent-color: var(--ir-accent); }
+.scope-body strong { font-size: 15px; font-weight: 560; }
+.scope-body small { display: block; margin-top: 3px; line-height: 1.6; }
+.scope-body label:has(:checked) strong { color: var(--ir-accent); }
+.scope-dialog footer { border-top: 1px solid var(--ir-line); }
+.scope-dialog footer span { margin-right: auto; }
+.scope-dialog .scope-save { color: white; background: var(--ir-accent); white-space: nowrap; padding-inline: 16px; }
+.scope-dialog .scope-save:enabled:hover { background: #074c3d; }
+.scope-dialog [role=alert] { padding: 4px 20px; font-size: 13px; }
+@container (max-width: 760px) {
+  .ir-toolbar .ir-report-link + .scope-trigger { margin-left: 0; }
+  .ir-toolbar .scope-trigger { padding: 7px; gap: 4px; }
+  .ir-toolbar .scope-trigger span { display: none; }
+}
+@container (max-width: 440px) {
+  .ir-toolbar .ir-report-link svg,.ir-toolbar .scope-trigger b { display: none; }
+  .ir-toolbar .ir-report-link { white-space: nowrap; }
+  .ir-date button { min-width: 24px; }
+}
+@media (max-width: 650px) {
+  .scope-body { flex-direction: column; }
+  .scope-body nav { display: none; }
+  .scope-body select { display: block; margin: 12px 16px 2px; padding: 9px; border: 1px solid var(--ir-line); border-radius: 9px; color: var(--ir-accent); background: white; font-size: 16px; }
+  .scope-body section { padding: 4px 9px; }
+  .scope-dialog header,.scope-dialog footer { padding: 14px 16px; gap: 5px; }
+  .scope-dialog footer button { white-space: nowrap; padding-inline: 8px; }
+}

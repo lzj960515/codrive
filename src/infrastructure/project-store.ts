@@ -206,6 +206,11 @@ export class ProjectStore {
     return this.index.list();
   }
 
+  async repositoryPath(projectId: string) {
+    await this.initialize();
+    return this.index.repositoryPath(projectId);
+  }
+
   async hasProject(projectId: string): Promise<boolean> {
     await this.initialize();
     return this.index.has(projectId);
