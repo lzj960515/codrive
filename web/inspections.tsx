@@ -394,6 +394,7 @@ export default function Inspections(view: ViewProps) {
                   >
                     <span className="ir-row-head">
                       <Badge task={t} label={label} />
+                      {t.business && <span className="ir-business" title={t.business}>{t.business}</span>}
                       <time dateTime={t.updatedAt}>{displayTime.format(new Date(t.updatedAt))}</time>
                     </span>
                     <strong>{t.title}</strong>

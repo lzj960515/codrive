@@ -61,6 +61,9 @@ export function createBoardView(
       tasks: tasks.map((task) => ({
         ...taskMilestoneView(task, milestonesById, milestoneActivities, project),
         id: task.id,
+        ...(task.source?.kind === "inspection" && task.source.business
+          ? { business: task.source.business }
+          : {}),
         noAction: task.source?.kind === "inspection" && task.status === "done" && !task.workActivityId,
         title: task.title,
         taskDocumentPath: task.taskDocumentPath ?? null,

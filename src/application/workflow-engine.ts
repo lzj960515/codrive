@@ -1454,8 +1454,9 @@ export class WorkflowEngine {
       if (isProjectArchived(snapshot.project) || snapshot.project.status === "cancelled") {
         throw new WorkflowConflictError("归档或取消的项目已停止巡检。");
       }
-      const added = await this.registerWork(snapshot, tasks.map((task) => ({
-        ...task, source: { kind: "inspection", requestId: date },
+      const added = await this.registerWork(snapshot, tasks.map(({ business, ...task }) => ({
+        ...task,
+        source: { kind: "inspection", requestId: date, ...(business ? { business } : {}) },
       })), date + " 巡检登记调查任务");
       // 请求重投沿用同一批任务，次日即使标题相同也独立登记。
       const batch = added.length ? added : snapshot.tasks.filter(({ source }) =>

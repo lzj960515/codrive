@@ -432,7 +432,7 @@ export interface InspectionReport {
 
 export interface RecordInspectionInput extends Omit<InspectionReport, "taskIds"> {
   projectId: string;
-  tasks: { title: string; taskDocumentPath: string }[];
+  tasks: { title: string; taskDocumentPath: string; business?: string | undefined }[];
 }
 
 export type CodriveCommand =

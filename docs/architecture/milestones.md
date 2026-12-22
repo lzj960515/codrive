@@ -92,6 +92,8 @@ The four managed Skills remain the entry points: Forge registers product goals, 
 
 定时检查由 Codex 发起。每轮用 `codrive-work inspection` 调用 `project.record_inspection`，一次提交计划日期 `date`、报告正文 `markdown` 和本轮任务 `tasks`。服务把报告和本轮新建的任务 ID 写入项目事件 `project.inspection_recorded`。报告可以没有任务。来源为 `inspection`，使用日期作为同批请求的标识，不带 Slack 回执。不同日期的发现各自建单，旧任务保留原始来源。
 
+巡检登记可以为每项任务提供一个 `business` 业务名。它随巡检来源保存在 `source.business`，列表在状态旁显示登记时的名称。后来调整巡检范围时，以前的标签保持原样。未提供名称时不显示标签。业务名不参与去重或调度。
+
 打开项目的 **巡检** 页，按日期查阅报告和本轮发现。列表使用原任务的当前状态，待决定项排在前面。正文和问题由 AI 使用 Markdown 说明原业务需求、实际影响、建议及本次授权的边界。可直接选择推荐操作、补充意见或打开 Codex 主会话。原任务活动保留技术证据。独立审查另有对话。
 
 1. 巡检任务登记时直接排入调查队列，按项目并发名额在各自主会话执行只读调查 `investigate`。调查结论为 `no_action` 时直接结束。值得修复时先报告 `needs_input`。

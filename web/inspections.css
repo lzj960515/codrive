@@ -57,7 +57,15 @@
 .ir-list button[aria-pressed=true] { background: var(--ir-tint); border-color: #bcded0; }
 .ir-list button[aria-pressed=true] strong { color: #124f40; }
 .ir-list strong { display: block; font-weight: 530; font-size: 14px; line-height: 1.58; overflow-wrap: anywhere; }
-.ir-row-head { margin-bottom: 6px; justify-content: space-between; }
+.ir-row-head { margin-bottom: 6px; gap: 8px; }
+.ir-row-head time { margin-left: auto; flex: none; }
+.ir-row-head .ir-state { flex: none; }
+.ir-business {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 1px 7px; border-radius: 5px; font-size: 11px; line-height: 17px; font-weight: 500;
+  color: #455d72; background: #edf2f7;
+}
+.ir-list button[aria-pressed=true] .ir-business { color: #246253; background: #d6eee4; }
 .ir-state { gap: 6px; font-weight: 500; font-size: 12px; white-space: nowrap; color: var(--ir-dim); }
 .ir-state svg { width: 15px; height: 15px; stroke-width: 2; }
 .ir-state.waiting { color: #9a4a0a; }

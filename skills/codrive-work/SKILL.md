@@ -62,11 +62,14 @@ node <skill-directory>/scripts/codrive-work.mjs inspection <project-id> --json '
   "tasks": [
     {
       "title": "调查已履约订单未同步",
+      "business": "销售订单",
       "taskDocumentPath": "docs/tasks/2026-12-21-order-sync.md"
     }
   ]
 }
 ```
+
+有业务清单的项目为每项任务填写 `business`，原样使用本轮勾选的一个业务名。跨多项时选择直接发生异常的主业务，其他关联写进任务正文。没有业务清单的项目可以省略该字段。
 
 `date` 是按巡检所在时区计算的计划运行日，覆盖的业务日期分别写进自由格式 `markdown`。没有问题时照常记录报告，`tasks` 传 `[]`。一次提交完整批次，服务标记为 `inspection` 来源，不传 Slack 来源和回复位置，不走普通 `add`。按 `result.date`、`result.markdown`、`result.taskIds` 确认，返回 ID 对应本轮新登记的任务。
 

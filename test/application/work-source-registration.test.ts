@@ -141,13 +141,14 @@ describe("external work registration", () => {
     expect(quiet.json().taskIds).toEqual([]);
     expect(projectExecutor.started).toHaveLength(0);
     const { title, taskDocumentPath } = await taskInput("店铺无法登录");
-    const submit = () => record("2026-12-22", "登录回调超时。", [{ title, taskDocumentPath }]);
+    const business = "注册登录与团队访问";
+    const submit = () => record("2026-12-22", "登录回调超时。", [{ title, taskDocumentPath, business }]);
     const [first, retry] = await Promise.all([submit(), submit()]);
     expect(first.statusCode).toBe(200);
     expect(retry.json()).toEqual(first.json());
     const [id] = first.json().taskIds;
     expect((await store.getProject(projectId))?.tasks).toMatchObject([
-      { id, source: { kind: "inspection", requestId: "2026-12-22" } },
+      { id, source: { kind: "inspection", requestId: "2026-12-22", business } },
     ]);
     expect((await store.findTask(id))!.task.replyTarget).toBeUndefined();
     const next = await taskInput("第二天登录失败");
@@ -163,7 +164,14 @@ describe("external work registration", () => {
     expect(await restored.readInspection(projectId, "2026-12-22")).toEqual({
       dates: ["2026-12-23", "2026-12-22", "2026-12-21"], report: first.json(),
     });
-    expect((await store.getProject(projectId))?.tasks).toHaveLength(2);
+    expect((await restored.findTask(id))?.task.source).toMatchObject({ business });
+    const board = await server.inject({
+      url: "/api/board/projects/" + projectId, headers: { "x-codrive-token": "test-token" },
+    });
+    const rows = board.json().tasks;
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row: { id: string }) => row.id === id)).toMatchObject({ title, business });
+    expect(rows.find((row: { id: string }) => row.id !== id)).not.toHaveProperty("business");
   });
 
   it("starts the next investigation when a decision frees a slot, without asking planning to choose", async () => {
