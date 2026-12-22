@@ -44,6 +44,8 @@ Persist the affecting activity before interrupting an in-flight task. Dispatch, 
 
 ## Replying to a current decision
 
+任务登记时先交代用户原本要完成什么和观察到的异常。调查阶段再核实原用途、现有承诺与实际影响。写作时有 `writing-for-humans` 就读取并应用，缺少该技能时遵循 `codrive-task` 内置写法。待决定时看板读取 `question`，普通结论取自 `summary`。两者都需要让首次接手的人读懂。用户追问后仍需决定时，在同一任务更新完整提问，保留历史活动。
+
 看板在当前问题下展示 AI 根据具体业务提出的行动，首选项标为推荐。点击后按选项原文回复。其他意见可直接输入，也可以进入对应的 Codex 会话。开放问题仅提供输入框。历史活动沿用原始文字。
 `decision.reply` carries
 `scope`, the owner `id`, the current `reportOpportunityId`, and `message`.
@@ -82,7 +84,15 @@ The four managed Skills remain the entry points: Forge registers product goals, 
 
 ## 巡检任务
 
+项目可在仓库的 `docs/inspection-scope.md` 列出可选业务。二级标题划分组，每行用 `- [x] **业务名** 说明` 或 `- [ ] **业务名** 说明`，业务名全文件唯一。没有清单的项目沿用原界面。
+
+在巡检页打开「巡检范围」，按业务勾选并保存。页面通过 `/api/projects/:projectId/inspection-scope` 读取清单，提交所选业务名和读取时的内容摘要。服务按登记的仓库路径定位文件，只替换复选框标记。若清单已更新，重新加载后再选。
+
+定时巡检技能在每轮开始时读取该项目的清单，筛选本轮检查对象和待登记问题。保存范围不改写日报、既有任务或运行中的巡检。清单属于项目文件，保存后由本地工作副本直接使用，Codrive 不提交 Git。
+
 定时检查由 Codex 发起。每轮用 `codrive-work inspection` 调用 `project.record_inspection`，一次提交计划日期 `date`、报告正文 `markdown` 和本轮任务 `tasks`。服务把报告和本轮新建的任务 ID 写入项目事件 `project.inspection_recorded`。报告可以没有任务。来源为 `inspection`，使用日期作为同批请求的标识，不带 Slack 回执。不同日期的发现各自建单，旧任务保留原始来源。
+
+巡检登记可以为每项任务提供一个 `business` 业务名。它随巡检来源保存在 `source.business`，列表在状态旁显示登记时的名称。后来调整巡检范围时，以前的标签保持原样。未提供名称时不显示标签。业务名不参与去重或调度。
 
 打开项目的 **巡检** 页，按日期查阅报告和本轮发现。列表使用原任务的当前状态，待决定项排在前面。正文和问题由 AI 使用 Markdown 说明原业务需求、实际影响、建议及本次授权的边界。可直接选择推荐操作、补充意见或打开 Codex 主会话。原任务活动保留技术证据。独立审查另有对话。
 
@@ -115,3 +125,11 @@ running, and active report turns cannot be cancelled; idle blockers, decisions,
 scheduled waits, and capacity retry waits can. Cancellation preserves history,
 clears scheduled resumes, and uses the existing planning and milestone updates.
 Agent-directed and project cancellation retain their explicit interruption path.
+
+### 原会话占用与计划接手
+
+原会话由 Codex 桌面端持有时，App Server 可能在恢复线程或启动回合时返回该线程已有写入者。Codrive 按会话忙碌处理，沿用原线程。补报告保留本轮身份，计划恢复保留检查点，到期首次遇锁后等空闲通知或定期扫描再次检查。其他启动错误仍按原有失败流程处理。
+
+巡检任务等待合入答复或计划恢复时，原会话可用 `resume-integration` 接手。服务核对当前任务、执行、报告机会和原会话，再检查项目状态、并发名额及仓库合入资格。成功后清除计划，回读上下文取得新报告机会。若已经从外部交付，按原授权核对合入、发布和回归证据后汇报，跳过已执行的操作。
+
+已绑定原会话且服务尚未启动回合的任务收到有效报告时，直接应用结果。已有运行回合的任务仍等待对应回合结束。旧报告机会和真正失败的执行仍受原有校验约束。

@@ -55,6 +55,10 @@ export class ProjectReadIndex {
     this.projects.get(projectId)?.milestones.add(milestoneId);
   }
 
+  repositoryPath(projectId: string) {
+    return this.projects.get(projectId)?.project.repositoryPath;
+  }
+
   has(projectId: string): boolean {
     return this.projects.has(projectId);
   }

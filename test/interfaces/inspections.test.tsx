@@ -94,6 +94,7 @@ it("另一任务进入待决定时保留正在阅读的原文、焦点和输入�
   };
   send.mockImplementation(async (path) =>
     Response.json(
+      String(path).endsWith("/inspection-scope") ? { scope: null } :
       String(path).includes("/inspections")
         ? { dates: ["2026-12-22"], report: { date: "2026-12-22", markdown: "订单检查", taskIds: ["a", "b"] } }
         : {
@@ -132,7 +133,9 @@ it("另一任务进入待决定时保留正在阅读的原文、焦点和输入�
   expect(document.activeElement).toBe(input);
   expect(input.value).toBe("先补充证据");
   expect(host.querySelector("details")?.open).toBe(true);
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls.map(([url]) => String(url)).sort()).toEqual([
+    "/api/projects/sample/inspection-scope", "/api/projects/sample/inspections", "/api/tasks/a",
+  ]);
   await render("waiting_for_input", 1);
   expect(send.mock.calls.some(([path]) => String(path).endsWith("/inspections?date=2026-12-22"))).toBe(true);
   expect(host.querySelector("textarea")).toBe(input);

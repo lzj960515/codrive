@@ -1,9 +1,8 @@
 import { WorkflowConflictError } from "./errors.js";
 
-export interface WorkSource {
-  kind: "slack" | "codex_native" | "inspection";
-  requestId: string;
-}
+export type WorkSource =
+  | { kind: "slack" | "codex_native"; requestId: string }
+  | { kind: "inspection"; requestId: string; business?: string };
 
 export interface SlackReplyTarget {
   kind: "slack";
@@ -21,6 +20,9 @@ export interface WorkCommunication {
 export function assertWorkCommunication(input: WorkCommunication): void {
   if (input.source === undefined && input.replyTarget === undefined) return;
   if (input.source?.kind === "inspection") {
+    if (input.source.business !== undefined && !nonemptyString(input.source.business)) {
+      throw new WorkflowConflictError("请填写巡检业务名称。");
+    }
     if (!nonemptyString(input.source.requestId) || input.replyTarget !== undefined) {
       throw new WorkflowConflictError("Inspection work requires a report identity and no Slack destination");
     }

@@ -403,6 +403,18 @@ describe("CodexTaskDispatcher", () => {
     ]);
   });
 
+  it("重试绑定原会话时，桌面写入锁保留原线程，其他恢复错误照常返回", async () => {
+    const gateway = new RecordingGateway();
+    const dispatcher = createDispatcher(gateway);
+    const current = request(task(), { workThreadId: "original", reviewCount: 0 });
+    gateway.resumeThread = async () => { throw new Error("thread original already has an active writer"); };
+    await expect(dispatcher.attachConversation(current)).resolves.toEqual({
+      threadId: "original", disposition: "conversation_active",
+    });
+    gateway.resumeThread = async () => { throw new Error("App Server request failed (-32600): thread not found"); };
+    await expect(dispatcher.attachConversation(current)).rejects.toThrow("thread not found");
+  });
+
   it("reattaches the persisted task thread during interrupted execution recovery", async () => {
     const gateway = new RecordingGateway();
     const dispatcher = createDispatcher(gateway);

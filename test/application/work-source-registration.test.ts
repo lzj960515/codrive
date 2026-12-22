@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -89,6 +89,43 @@ describe("external work registration", () => {
     });
   }
 
+  it("仅更新本项目的业务勾选，保留说明、日报和其他编辑", async () => {
+    const { project } = await workflow.registerProject(projectInput());
+    const url = "/api/projects/" + project.id + "/inspection-scope";
+    const headers = { "x-codrive-token": "test-token" };
+    const read = async () => (await server.inject({ url, headers })).json().scope;
+    const save = (revision: string, selected: string[]) =>
+      server.inject({ method: "PUT", url, headers, payload: { revision, selected } });
+    expect(await read()).toBeNull();
+    const file = join(repositoryPath, "docs", "inspection-scope.md");
+    const original = "# 范围\r\n\r\n## 分析\r\n- [x] **帖子** 评论和互动\r\n- [ ] **短片** 视频生成\r\n";
+    await writeFile(file, original);
+    const initial = await read();
+    expect(initial.items.map((i: { enabled: boolean }) => i.enabled)).toEqual([true, false]);
+    expect((await save(initial.revision, ["其他"])).statusCode).toBe(409);
+    expect((await save(initial.revision, ["短片"])).statusCode).toBe(200);
+    expect(await readFile(file, "utf8")).toBe(original.replace("[ ]", "[x]").replace("[x]", "[ ]"));
+    expect((await save(initial.revision, [])).statusCode).toBe(409);
+    const current = await read();
+    expect(current.items.map((i: { enabled: boolean }) => i.enabled)).toEqual([false, true]);
+    expect((await save(current.revision, [])).statusCode).toBe(200);
+    expect((await read()).items.every((i: { enabled: boolean }) => !i.enabled)).toBe(true);
+    expect(await store.readInspection(project.id)).toEqual({ dates: [], report: null });
+    expect(taskDispatcher.started).toHaveLength(0);
+  });
+
+  it("项目清单指向仓库外的文件时拒绝读写", async () => {
+    const { project } = await workflow.registerProject(projectInput());
+    const file = join(directory, "elsewhere.md");
+    await writeFile(file, "## 外部\n- [x] **其他** 说明");
+    await symlink(file, join(repositoryPath, "docs", "inspection-scope.md"));
+    const response = await server.inject({
+      url: "/api/projects/" + project.id + "/inspection-scope",
+      headers: { "x-codrive-token": "test-token" },
+    });
+    expect(response.statusCode).toBe(409);
+  });
+
   it("registers independent daily investigations without Slack, even for the same symptom", async () => {
     const { project } = await workflow.registerProject(projectInput());
     const projectId = project.id;
@@ -104,13 +141,14 @@ describe("external work registration", () => {
     expect(quiet.json().taskIds).toEqual([]);
     expect(projectExecutor.started).toHaveLength(0);
     const { title, taskDocumentPath } = await taskInput("店铺无法登录");
-    const submit = () => record("2026-12-22", "登录回调超时。", [{ title, taskDocumentPath }]);
+    const business = "注册登录与团队访问";
+    const submit = () => record("2026-12-22", "登录回调超时。", [{ title, taskDocumentPath, business }]);
     const [first, retry] = await Promise.all([submit(), submit()]);
     expect(first.statusCode).toBe(200);
     expect(retry.json()).toEqual(first.json());
     const [id] = first.json().taskIds;
     expect((await store.getProject(projectId))?.tasks).toMatchObject([
-      { id, source: { kind: "inspection", requestId: "2026-12-22" } },
+      { id, source: { kind: "inspection", requestId: "2026-12-22", business } },
     ]);
     expect((await store.findTask(id))!.task.replyTarget).toBeUndefined();
     const next = await taskInput("第二天登录失败");
@@ -126,7 +164,14 @@ describe("external work registration", () => {
     expect(await restored.readInspection(projectId, "2026-12-22")).toEqual({
       dates: ["2026-12-23", "2026-12-22", "2026-12-21"], report: first.json(),
     });
-    expect((await store.getProject(projectId))?.tasks).toHaveLength(2);
+    expect((await restored.findTask(id))?.task.source).toMatchObject({ business });
+    const board = await server.inject({
+      url: "/api/board/projects/" + projectId, headers: { "x-codrive-token": "test-token" },
+    });
+    const rows = board.json().tasks;
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row: { id: string }) => row.id === id)).toMatchObject({ title, business });
+    expect(rows.find((row: { id: string }) => row.id !== id)).not.toHaveProperty("business");
   });
 
   it("starts the next investigation when a decision frees a slot, without asking planning to choose", async () => {

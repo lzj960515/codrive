@@ -211,7 +211,9 @@ export const commandSchema = z.discriminatedUnion("type", [
       projectId: z.string().min(1),
       date: z.iso.date(),
       markdown: z.string().trim().min(1),
-      tasks: z.array(taskInputSchema.pick({ title: true, taskDocumentPath: true })),
+      tasks: z.array(taskInputSchema.pick({ title: true, taskDocumentPath: true }).extend({
+        business: z.string().trim().min(1).optional(),
+      })),
     }).strict(),
   }),
   z.object({

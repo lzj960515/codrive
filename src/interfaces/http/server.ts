@@ -23,6 +23,7 @@ import type { CodriveCommand, Project, Task } from "../../domain/types.js";
 import { SlackProjectChannelError } from "../../domain/slack.js";
 import type { SystemStatusEventSource } from "../../domain/system-update.js";
 import type { ProjectStore } from "../../infrastructure/project-store.js";
+import { readInspectionScope, saveInspectionScope } from "../../infrastructure/inspection-scope.js";
 import { readTaskDocument } from "../../infrastructure/task-document.js";
 import { renderBoardPage } from "./board.js";
 import { commandSchema } from "./command-schemas.js";
@@ -225,6 +226,26 @@ export function createHttpServer(
         await integrationScope(dependencies.store, snapshot.project, snapshot.tasks),
         await readMilestoneActivities(dependencies.store, [snapshot]),
       );
+    },
+  );
+  server.get<{ Params: { projectId: string } }>(
+    "/api/projects/:projectId/inspection-scope",
+    async (request, reply) => {
+      const root = await dependencies.store.repositoryPath(request.params.projectId);
+      if (!root) return reply.code(404).send({ error: "Project not found" });
+      return { scope: await readInspectionScope(root) };
+    },
+  );
+  server.put<{ Params: { projectId: string } }>(
+    "/api/projects/:projectId/inspection-scope",
+    async (request, reply) => {
+      const root = await dependencies.store.repositoryPath(request.params.projectId);
+      if (!root) return reply.code(404).send({ error: "Project not found" });
+      const { revision, selected } = z.object({
+        revision: z.string().min(1),
+        selected: z.array(z.string().min(1)),
+      }).strict().parse(request.body);
+      return { scope: await saveInspectionScope(root, revision, selected) };
     },
   );
   server.get<{ Params: { projectId: string } }>(

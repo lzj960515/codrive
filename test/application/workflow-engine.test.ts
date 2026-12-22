@@ -333,6 +333,81 @@ describe("巡检任务", () => {
     });
   });
 
+  it("桌面占用写入时保留补报告机会，原调查回合仍可提交结论", async () => {
+    const { first, projectId } = await startInspection();
+    const target = await identity(first);
+    const { turnId } = (await store.findTask(first))!.task.currentExecution!;
+    taskDispatcher.conversationActive = true;
+    await workflow.completeTurn(first, target.attemptId, turnId!);
+    taskDispatcher.beforeResumeThread = async (_, threadId) => {
+      throw new Error(`App Server request failed (-32600): thread ${threadId} already has an active writer`);
+    };
+    const task = await workflow.recoverTask(first, target.attemptId);
+    expect(task.currentExecution?.status).toBe("awaiting_report");
+    expect(await identity(first)).toEqual(target);
+    const result = await workflow.submitReport({ ...target, outcome: "needs_input", summary: "调查完成", question: "是否修复？" });
+    expect(result.status).toBe("waiting_for_input");
+    expect((await store.listTaskActivities(projectId, first)).map(a => a.type)).toEqual(["decision_requested"]);
+  });
+
+  it("重试时原会话持锁，桌面直接提交的报告能结束等待且不会重复派发", async () => {
+    const { first, projectId } = await startInspection();
+    await finishTaskExecution(first, { outcome: "blocked", summary: "等待补充证据" });
+    taskDispatcher.attachConversation = async () => ({
+      threadId: "desktop_thread", disposition: "conversation_active",
+    });
+    const pending = await workflow.retryTask(first);
+    const target = await identity(first);
+    expect(pending.currentExecution).toMatchObject({ status: "pending", threadId: "desktop_thread" });
+    const completed = await workflow.submitReport({ ...target, outcome: "no_action", summary: "证据已齐，无需处理" });
+    expect(completed.status).toBe("done");
+    const started = taskDispatcher.started.length;
+    await workflow.recoverTask(first, target.attemptId);
+    expect(taskDispatcher.started).toHaveLength(started);
+    expect((await store.listTaskActivities(projectId, first)).at(-1)?.type).toBe("no_action");
+  });
+
+  it("合入计划唤醒遇到桌面写入锁，保留检查点，原会话可接手并回报已完成的发布", async () => {
+    const { first, second, projectId } = await startInspection();
+    await finishTaskExecution(second, { outcome: "no_action", summary: "无需处理" });
+    await finishTaskExecution(first, { outcome: "needs_input", summary: "已调查", question: "是否修复？" });
+    await workflow.submitReport({ ...await identity(first), outcome: "repair_authorized", summary: "同意修复" });
+    await workflow.submitReport({
+      ...await identity(first), outcome: "completed", summary: "已提 MR",
+      workspacePath: "/workspace/game/.worktrees/fix", candidateCommit: "candidate",
+    });
+    await finishTaskExecution(first, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
+    const waiting = await finishTaskExecution(first, {
+      outcome: "blocked", summary: "等待审批", resumeAt: "2026-08-03T01:00:00Z", resumePrompt: "核对 MR",
+    });
+    const threadId = waiting.currentExecution!.threadId!;
+    taskDispatcher.beforeResumeThread = async () => {
+      throw new Error(`App Server request failed (-32600): thread ${threadId} already has an active writer`);
+    };
+    const target = await identity(first);
+    now = new Date("2026-08-03T01:01:00Z");
+    await workflow.resumeScheduledTasks(now);
+    const deferred = (await store.findTask(first))!.task.currentExecution!;
+    expect(deferred).toMatchObject({ status: "waiting_for_resume", scheduledResume: { resumePrompt: "核对 MR", wakeAttemptedAt: now.toISOString() } });
+    expect(await identity(first)).toEqual(target);
+    await workflow.resumeScheduledTasks(now, undefined, true);
+    expect(await identity(first)).toEqual(target);
+    const resume = (id: string) => workflow.execute({
+      type: "task.control", payload: { ...target, threadId: id, action: "resume_integration" },
+    });
+    await expect(resume("other")).rejects.toThrow(/原会话/);
+    await resume(threadId);
+    expect((await store.findTask(first))!.task.currentExecution).not.toHaveProperty("scheduledResume");
+    await expect(resume(threadId)).rejects.toThrow();
+    const completed = await workflow.submitReport({
+      ...await identity(first), outcome: "completed", summary: "已合入发布", mergedCommit: "merged",
+    });
+    expect(completed.status).toBe("done");
+    await workflow.resumeScheduledTasks(now, undefined, true);
+    expect(taskDispatcher.scheduledResumes).toHaveLength(0);
+    expect((await store.listTaskActivities(projectId, first)).at(-1)?.type).toBe("integration_completed");
+  });
+
   it("Codex 原会话接手时不另派发，合入决定等待期间释放名额，接手前重新取得", async () => {
     const { first, second } = await startInspection();
     for (const taskId of [first, second]) {
