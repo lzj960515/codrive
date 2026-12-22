@@ -44,6 +44,8 @@ Persist the affecting activity before interrupting an in-flight task. Dispatch, 
 
 ## Replying to a current decision
 
+任务登记时先交代用户原本要完成什么和观察到的异常。调查阶段再核实原用途、现有承诺与实际影响。写作时有 `writing-for-humans` 就读取并应用，缺少该技能时遵循 `codrive-task` 内置写法。待决定时看板读取 `question`，普通结论取自 `summary`。两者都需要让首次接手的人读懂。用户追问后仍需决定时，在同一任务更新完整提问，保留历史活动。
+
 看板在当前问题下展示 AI 根据具体业务提出的行动，首选项标为推荐。点击后按选项原文回复。其他意见可直接输入，也可以进入对应的 Codex 会话。开放问题仅提供输入框。历史活动沿用原始文字。
 `decision.reply` carries
 `scope`, the owner `id`, the current `reportOpportunityId`, and `message`.
