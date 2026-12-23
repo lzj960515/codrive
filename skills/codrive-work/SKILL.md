@@ -49,7 +49,7 @@ node <skill-directory>/scripts/codrive-work.mjs add <project-id> --json '<work-j
 
 ## 登记巡检
 
-登记前按[任务文档写法](references/task-document.md)通读已写的标题和首段。读者需要先知道业务用途和异常；材料尚缺时写出要查清的问题。每次巡检独立登记本轮发现。只在本轮内归并同一问题，其他日期出现过的问题仍作为新任务。每个独立问题在主项目 `docs/tasks/` 写好并读回一份[任务文档](references/task-document.md)，文件名带计划运行日期，避免覆盖其他任务。
+登记前按[任务文档写法](references/task-document.md)通读已写的标题和首段。先让读者认出产品、功能和用途，再说异常。材料尚缺时写出要查清的问题。每次巡检独立登记本轮发现。只在本轮内归并同一问题，其他日期出现过的问题仍作为新任务。每个独立问题在主项目 `docs/tasks/` 写好并读回一份[任务文档](references/task-document.md)，文件名带计划运行日期，避免覆盖其他任务。
 
 ```text
 node <skill-directory>/scripts/codrive-work.mjs inspection <project-id> --json '<inspection-json>'
