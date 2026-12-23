@@ -2,7 +2,7 @@ import { projectDecisionReply } from "../../domain/decision-reply.js";
 import type { Milestone, MilestoneActivity } from "../../domain/milestone.js";
 import { createMilestoneView, milestoneTaskWait } from "./milestone-view.js";
 import { isActiveProjectTask } from "../../domain/project.js";
-import type { Project, ProjectSnapshot } from "../../domain/types.js";
+import type { Project, ProjectSnapshot, Task } from "../../domain/types.js";
 import { createTaskDisplay } from "./task-display.js";
 import type { ProjectListing } from "../../infrastructure/project-read-index.js";
 
@@ -32,7 +32,7 @@ export function createBoardSummary(entries: ProjectListing[]) {
 
 export function createBoardView(
   snapshots: ProjectSnapshot[],
-  schedulingSnapshots: ProjectSnapshot[] = snapshots,
+  waits: ReadonlyMap<string, Task> = new Map(),
   milestoneActivities: ReadonlyMap<string, MilestoneActivity[]> = new Map(),
 ) {
   return snapshots.map(({ project, tasks, milestones }) => {
@@ -71,7 +71,7 @@ export function createBoardView(
         acceptanceCriteria: task.acceptanceCriteria,
         order: task.order,
         status: task.status,
-        ...createTaskDisplay(schedulingSnapshots, project, task),
+        ...createTaskDisplay(waits, task),
         requestedAction: task.requestedAction,
         executionStatus: task.currentExecution?.status ?? null,
         modelRouting: task.currentExecution?.modelRouting ?? null,

@@ -4303,6 +4303,51 @@ describe("WorkflowEngine", () => {
     );
   });
 
+  it("同一工作空间的 EX 等待原会话时，Creator 可以合入，另一个 EX 重试仍需排队", async () => {
+    const { project, tasks } = await store.createProject({
+      name: "workspace", repositoryPath: "/workspace", defaultBranch: "main",
+      productDocument: "# workspace\n",
+      tasks: ["EX 监控", "Creator 设计", "EX 评论"].map(title => ({
+        title, description: title, acceptanceCriteria: [],
+      })),
+    });
+    for (const [i, task] of tasks.entries()) {
+      const repo = i === 1 ? "/workspace/apps/creator" : "/workspace/apps/ex";
+      const work = createTaskReportActivity({
+        activityId: "work_" + task.id, action: "work", projectId: project.id,
+        repositoryPath: repo, occurredAt: now.toISOString(),
+        report: {
+          taskId: task.id, attemptId: "attempt_" + task.id, reportOpportunityId: "report_" + task.id,
+          outcome: "completed", summary: task.title, workspacePath: repo + "/.worktrees/" + task.id,
+          candidateCommit: "candidate_" + task.id,
+        },
+      });
+      await store.appendEvent({
+        schemaVersion: 1, eventId: "event_" + task.id, type: "task.activity_recorded",
+        projectId: project.id, taskId: task.id, occurredAt: now.toISOString(), data: { activity: work },
+      });
+      await store.saveTask(project.id, {
+        ...task, workActivityId: work.id, status: "integrating", requestedAction: "integrate",
+      });
+    }
+    taskDispatcher.conversationActive = true;
+    await workflow.reconcile();
+    const [ex, creator, other] = (await store.getProject(project.id))!.tasks;
+    expect(ex!.currentExecution?.status).toBe("pending");
+    expect(creator!.currentExecution?.status).toBe("pending");
+    expect(other!.currentExecution).toBeUndefined();
+    await workflow.updateRuntimeSettings({ maxConcurrentTasks: 3, models });
+    await expect(workflow.retryTask(other!.id)).rejects.toThrow(/合入其他任务/);
+    taskDispatcher.conversationActive = false;
+    await workflow.submitReport({
+      taskId: ex!.id, attemptId: ex!.currentExecution!.attemptId,
+      reportOpportunityId: ex!.currentExecution!.reportOpportunityId,
+      outcome: "completed", summary: "EX 已合入", mergedCommit: "ex-merged",
+    });
+    expect((await store.findTask(other!.id))!.task.currentExecution?.status).toBe("running");
+    expect((await store.findTask(creator!.id))!.task.currentExecution?.attemptId).toBe(creator!.currentExecution!.attemptId);
+  });
+
   it("uses one integration lease per repository", async () => {
     const created = await store.createProject({
       name: "Tiny Game",

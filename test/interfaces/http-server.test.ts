@@ -2298,6 +2298,44 @@ describe("HTTP API", () => {
     expect(page.body).not.toContain("The flight loop is implemented");
   });
 
+  it("看板和详情只显示当前成果所属仓库的合入等待", async () => {
+    const add = (repositoryPath: string, titles: string[]) => store.createProject({
+      name: repositoryPath, repositoryPath, defaultBranch: "main", productDocument: "# Test\n",
+      tasks: titles.map(title => ({ title, description: title, acceptanceCriteria: [] })),
+    });
+    const workspace = await add("/workspace", ["EX 评论", "Creator 卡片"]);
+    const other = await add("/workspace/apps/ex", ["EX 监控"]);
+    const owner = other.tasks[0]!;
+    await store.saveTask(owner.projectId, {
+      ...owner, requestedAction: "integrate", status: "integrating", workActivityId: "ex-result",
+      currentExecution: {
+        action: "integrate", status: "pending", attemptId: "ex-owner", workActivityId: "ex-result",
+        reportOpportunityId: "ex-report", startedAt: owner.createdAt, modelRouting: testModelRouting(),
+      },
+    });
+    for (const [i, task] of workspace.tasks.entries()) {
+      const activity = createTaskReportActivity({
+        activityId: "work_" + task.id, action: "work", projectId: task.projectId,
+        repositoryPath: i === 0 ? "/workspace/apps/ex" : "/workspace/apps/creator",
+        occurredAt: task.createdAt, report: { taskId: task.id, attemptId: "work_" + i, outcome: "completed",
+          reportOpportunityId: "op_" + i, summary: "已完成", candidateCommit: "abc" },
+      });
+      await store.appendEvent({ schemaVersion: 1, eventId: "event_" + i, type: "task.activity_recorded",
+        projectId: task.projectId, taskId: task.id, occurredAt: task.createdAt, data: { activity } });
+      await store.saveTask(task.projectId, {
+        ...task, status: "integrating", requestedAction: "integrate", workActivityId: activity.id,
+      });
+    }
+    const read = async (url: string) => (await server.inject({ url, headers: { "x-codrive-token": "secret" } })).json();
+    const expected = [{ integrationWait: { taskId: owner.id } }, { integrationWait: null }];
+    for (const prefix of ["/api/board/projects/", "/api/projects/"]) {
+      expect((await read(prefix + workspace.project.id)).tasks).toMatchObject(expected);
+    }
+    for (const [i, task] of workspace.tasks.entries()) {
+      expect((await read("/api/tasks/" + task.id)).task).toMatchObject(expected[i]!);
+    }
+  });
+
   it("shows an integrate candidate waiting for the repository lease", async () => {
     const leaseOwner = await store.createProject({
       name: "Influencer migration I2.2",

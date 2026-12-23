@@ -130,6 +130,14 @@ scheduled waits, and capacity retry waits can. Cancellation preserves history,
 clears scheduled resumes, and uses the existing planning and milestone updates.
 Agent-directed and project cancellation retain their explicit interruption path.
 
+### 合入按实际仓库排队
+
+项目并发上限控制正在执行的任务总数。合入互斥按当前工作成果所属的 Git 主仓库判断。比如同一工作空间内，EX 正在合入时 Creator 可以同时合入，第二个 EX 任务仍需等待。同一个主仓库下的不同工作树共用名额，登记在不同 Codrive 项目里也遵守这条规则。
+
+调度和看板按任务当前绑定的 `workActivityId` 查找对应的 `work_completed.evidence.repositoryPath`。这条路径在提交工作结果时由 Git 的共享目录确定。没有仓库证据时，先用已有任务来源的仓库路径，再回退到项目登记路径。仅读取内存中的合入任务与工作记录。
+
+等待原会话接通时继续保留本仓库名额。巡检等待用户决定、任务进入计划等待时释放名额。手动重试、原会话接手、定时恢复和中断恢复也检查同仓竞争。升级时如同一仓库已有多条等待启动或等待答复的记录，优先恢复最早一条。调度顺序不改变修复、合入、发布的授权范围。
+
 ### 原会话占用与计划接手
 
 原会话由 Codex 桌面端持有时，App Server 可能在恢复线程或启动回合时返回该线程已有写入者。Codrive 按会话忙碌处理，沿用原线程。补报告保留本轮身份，计划恢复保留检查点，到期首次遇锁后等空闲通知或定期扫描再次检查。其他启动错误仍按原有失败流程处理。

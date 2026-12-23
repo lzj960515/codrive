@@ -2,7 +2,7 @@ import { taskDecisionReply } from "../../domain/decision-reply.js";
 import { taskCanBeCancelled } from "../../domain/workflow.js";
 import { milestoneTaskWait } from "./milestone-view.js";
 import { projectTaskActivities } from "../../domain/task-activity.js";
-import type { Project, ProjectSnapshot, Task } from "../../domain/types.js";
+import type { Project, Task } from "../../domain/types.js";
 import type { ProjectStore } from "../../infrastructure/project-store.js";
 import { createTaskDisplay } from "./task-display.js";
 
@@ -10,7 +10,7 @@ export async function createTaskDetailView(
   store: ProjectStore,
   project: Project,
   task: Task,
-  schedulingSnapshots: ProjectSnapshot[],
+  waits: ReadonlyMap<string, Task>,
 ) {
   const milestoneOwner = task.milestoneId ? await store.findMilestone(task.milestoneId) : null;
   const milestoneActivities = milestoneOwner ? await store.listMilestoneActivities(project.id, milestoneOwner.milestone.id) : [];
@@ -65,7 +65,7 @@ export async function createTaskDetailView(
       acceptanceCriteria: task.acceptanceCriteria,
       order: task.order,
       status: task.status,
-      ...createTaskDisplay(schedulingSnapshots, project, task),
+      ...createTaskDisplay(waits, task),
       requestedAction: task.requestedAction,
       executionStatus: task.currentExecution?.status ?? null,
       currentExecution,

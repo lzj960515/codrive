@@ -81,10 +81,7 @@ import {
   projectLifecycleState,
   taskLifecycleState,
 } from "./lifecycle-recorder.js";
-import {
-  activeIntegrationRepositories,
-  findCompetingIntegrationLease,
-} from "./integration-lease.js";
+import { integrationWaits } from "./integration-lease.js";
 import {
   PlanningCoordinator,
   assertPlanningReportIdentity,
@@ -945,16 +942,6 @@ export class WorkflowEngine {
     return restricted;
   }
 
-  private async allRestrictedTaskIds(
-    snapshots: ProjectSnapshot[],
-  ): Promise<Set<string>> {
-    const result = new Set<string>();
-    for (const snapshot of snapshots)
-      for (const id of await this.restrictedTaskIds(snapshot.project.id))
-        result.add(id);
-    return result;
-  }
-
   private async taskCanContinue(
     project: Project,
     task: Task,
@@ -985,12 +972,7 @@ export class WorkflowEngine {
           continue;
         if (
           task.requestedAction === "integrate" &&
-          findCompetingIntegrationLease(
-            await this.store.listProjects(),
-            current.project,
-            task.id,
-            await this.allRestrictedTaskIds(await this.store.listProjects()),
-          )
+          (await integrationWaits(this.store)).has(task.id)
         )
           continue;
         const execution = task.currentExecution;
@@ -1141,7 +1123,7 @@ export class WorkflowEngine {
       );
   }
 
-  private async assertDecisionCanContinue(project: Project, task: Task): Promise<void> {
+  private async assertCanResumeTask(project: Project, task: Task): Promise<void> {
     if (!(await this.taskCanContinue(project, task)))
       throw new WorkflowConflictError(
         "当前任务仍在等待里程碑决定或前置任务，请先处理对应事项。",
@@ -1154,19 +1136,8 @@ export class WorkflowEngine {
       throw new WorkflowConflictError(
         "项目当前运行名额已满，请等待正在执行的任务结束后再回复。",
       );
-    if (task.currentExecution!.action === "integrate") {
-      const snapshots = await this.store.listProjects();
-      if (
-        findCompetingIntegrationLease(
-          snapshots,
-          project,
-          task.id,
-          await this.allRestrictedTaskIds(snapshots),
-        )
-      )
-        throw new WorkflowConflictError(
-          "仓库当前正在合入其他任务，请等它结束后再回复。",
-        );
+    if (task.requestedAction === "integrate" && (await integrationWaits(this.store)).has(task.id)) {
+      throw new WorkflowConflictError("仓库当前正在合入其他任务，请等它结束后再继续。");
     }
   }
 
@@ -1192,7 +1163,7 @@ export class WorkflowEngine {
           taskDecisionReply(project, task, activities),
         );
       }
-      await this.assertDecisionCanContinue(project, task);
+      await this.assertCanResumeTask(project, task);
       const resumed = this.continueInCurrentConversation({ ...task, status: "integrating" });
       await this.store.saveTask(project.id, resumed);
       await this.recordEvent({
@@ -1218,7 +1189,7 @@ export class WorkflowEngine {
       input,
       taskDecisionReply(project, task, activities),
     );
-    await this.assertDecisionCanContinue(project, task);
+    await this.assertCanResumeTask(project, task);
     const threadId = task.currentExecution!.threadId!;
     const taskForTurn = this.prepareTaskForTurn(project, task, {
       rotateReportOpportunity: true,
@@ -1809,7 +1780,7 @@ export class WorkflowEngine {
         throw new InvalidTaskReportError("请先在当前调查中请求用户决定，收到明确同意后再继续修复。");
       }
       if (execution.status === "waiting_for_input") {
-        await this.assertDecisionCanContinue(found.project, found.task);
+        await this.assertCanResumeTask(found.project, found.task);
       }
     }
     if (found.task.source?.kind === "inspection" && execution.action === "integrate" &&
@@ -2042,6 +2013,9 @@ export class WorkflowEngine {
           `Task ${taskId} is still active and cannot be retried`,
         );
       }
+      if (found.task.requestedAction === "integrate") {
+        await this.assertCanResumeTask(found.project, found.task);
+      }
       return this.startReplacementTaskExecution(found.project, found.task);
     });
   }
@@ -2150,6 +2124,9 @@ export class WorkflowEngine {
           expectedAttemptId,
           "execution_changed",
         );
+        return found.task;
+      }
+      if (execution.action === "integrate" && (await integrationWaits(this.store)).has(taskId)) {
         return found.task;
       }
       if (execution.status === "pending") {
@@ -2262,12 +2239,7 @@ export class WorkflowEngine {
       }
       if (
         execution!.action === "integrate" &&
-        findCompetingIntegrationLease(
-          snapshots,
-          found.project,
-          found.task.id,
-          await this.allRestrictedTaskIds(snapshots),
-        )
+        (await integrationWaits(this.store)).has(found.task.id)
       ) {
         await this.recordRecoverySuppressed(
           found.project.id,
@@ -2818,10 +2790,6 @@ export class WorkflowEngine {
         countActiveTasks(tasks),
       ]),
     );
-    const integrationLeases = activeIntegrationRepositories(
-      snapshots,
-      await this.allRestrictedTaskIds(snapshots),
-    );
     const candidates = snapshots
       .filter(({ project }) => projectCanSchedule(project))
       .flatMap(({ project, tasks }) =>
@@ -2855,10 +2823,9 @@ export class WorkflowEngine {
       ) {
         continue;
       }
-      const repository = resolve(current.project.repositoryPath);
       if (
         current.task.requestedAction === "integrate" &&
-        integrationLeases.has(repository)
+        (await integrationWaits(this.store)).has(current.task.id)
       ) {
         continue;
       }
@@ -2869,9 +2836,6 @@ export class WorkflowEngine {
       );
       if (!hasActiveTaskExecution(resumed)) continue;
       activeCountByProject.set(current.project.id, activeCount + 1);
-      if (current.task.requestedAction === "integrate") {
-        integrationLeases.add(repository);
-      }
     }
   }
 
@@ -3027,17 +2991,20 @@ export class WorkflowEngine {
     const execution = current.currentExecution;
     if (!execution || execution.status !== "retry_scheduled") return current;
 
+    // 到期重试先离开计时队列；同仓已有合入时沿用 pending 恢复路径。
+    const waiting = execution.action === "integrate" && (await integrationWaits(this.store)).has(task.id);
     const pending: Task = {
       ...current,
       currentExecution: {
         ...execution,
-        status: execution.reportReminderCount ? "awaiting_report" : "pending",
+        status: !waiting && execution.reportReminderCount ? "awaiting_report" : "pending",
         modelRouting: markRetryStarted(execution.modelRouting),
         leaseExpiresAt: this.leaseExpiration(),
       },
       updatedAt: this.now(),
     };
     await this.store.saveTask(project.id, pending);
+    if (waiting) return pending;
     return execution.reportReminderCount
       ? this.continueTaskReportRequest(project, pending)
       : this.continueTaskDispatch(project, pending);
@@ -3070,10 +3037,6 @@ export class WorkflowEngine {
         countActiveTasks(tasks),
       ]),
     );
-    const integrationLeases = activeIntegrationRepositories(
-      snapshots,
-      await this.allRestrictedTaskIds(snapshots),
-    );
     const candidates = snapshots
       .filter(({ project }) => projectCanSchedule(project))
       .flatMap(({ project, tasks }) =>
@@ -3098,19 +3061,15 @@ export class WorkflowEngine {
       if (!projectCanSchedule(current.project)) {
         continue;
       }
-      const repository = resolve(current.project.repositoryPath);
       if (
         current.task.requestedAction === "integrate" &&
-        integrationLeases.has(repository)
+        (await integrationWaits(this.store)).has(current.task.id)
       ) {
         continue;
       }
       const dispatched = await this.dispatchTask(current.project, current.task);
       if (!dispatched) continue;
       activeCountByProject.set(current.project.id, activeCount + 1);
-      if (current.task.requestedAction === "integrate") {
-        integrationLeases.add(repository);
-      }
     }
   }
 

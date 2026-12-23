@@ -28,7 +28,7 @@ import { readTaskDocument } from "../../infrastructure/task-document.js";
 import { renderBoardPage } from "./board.js";
 import { commandSchema } from "./command-schemas.js";
 import { createBoardSummary, createBoardView } from "./board-view.js";
-import { integrationScope } from "./task-display.js";
+import { integrationWaits } from "../../application/integration-lease.js";
 import { createProjectDetailView } from "./project-detail-view.js";
 import { createTaskDetailView } from "./task-detail-view.js";
 import { projectTaskActivities } from "../../domain/task-activity.js";
@@ -188,7 +188,7 @@ export function createHttpServer(
     const snapshots = await dependencies.store.listProjects();
     return createBoardView(
       snapshots.filter(({ project }) => !isProjectArchived(project)),
-      snapshots,
+      await integrationWaits(dependencies.store),
       await readMilestoneActivities(dependencies.store, snapshots),
     );
   });
@@ -198,7 +198,7 @@ export function createHttpServer(
       snapshots.filter(({ project }) =>
         isProjectArchived(project),
       ),
-      snapshots,
+      await integrationWaits(dependencies.store),
       await readMilestoneActivities(dependencies.store, snapshots),
     );
     return { count: projects.length, projects };
@@ -210,7 +210,7 @@ export function createHttpServer(
       if (!snapshot) return reply.code(404).send({ error: "Project not found" });
       return createBoardView(
         [snapshot],
-        await integrationScope(dependencies.store, snapshot.project, snapshot.tasks),
+        await integrationWaits(dependencies.store),
         await readMilestoneActivities(dependencies.store, [snapshot]),
       )[0]!;
     },
@@ -223,7 +223,7 @@ export function createHttpServer(
       return createProjectDetailView(
         snapshot,
         await dependencies.store.readProductDocument(snapshot.project.id),
-        await integrationScope(dependencies.store, snapshot.project, snapshot.tasks),
+        await integrationWaits(dependencies.store),
         await readMilestoneActivities(dependencies.store, [snapshot]),
       );
     },
@@ -305,7 +305,7 @@ export function createHttpServer(
         dependencies.store,
         found.project,
         found.task,
-        await integrationScope(dependencies.store, found.project, [found.task]),
+        await integrationWaits(dependencies.store),
       );
       if (!found.task.taskDocumentPath) return detail;
       try {

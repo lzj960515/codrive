@@ -447,6 +447,16 @@ export class ProjectStore {
     );
   }
 
+  /** 只读取待合入任务和当前绑定的工作记录，避免为看板打开其他项目的所有任务。 */
+  async listIntegrations() {
+    await this.initialize();
+    return this.index.integrations().map(({ task, projectPath }) => ({
+      task,
+      repositoryPath: this.histories.get(task.projectId)?.workRepository(task)
+        ?? task.origin?.repositoryPath ?? projectPath,
+    }));
+  }
+
   async readInspection(projectId: string, date?: string) {
     await this.initialize();
     const reports = this.histories.get(projectId)?.reports;

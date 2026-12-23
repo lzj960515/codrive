@@ -10,6 +10,7 @@ import {
   RecoveryManager,
 } from "../../src/application/recovery-manager.js";
 import { ExecutionActivityBridge } from "../../src/application/execution-activity-bridge.js";
+import { integrationWaits } from "../../src/application/integration-lease.js";
 import { WorkflowEngine } from "../../src/application/workflow-engine.js";
 import type {
   CodexTurnSnapshot,
@@ -1779,6 +1780,31 @@ describe("RecoveryManager", () => {
 
     expect(taskDispatcher.resumed).toEqual([]);
     expect(suppressed).toContain("repository_integration_unavailable");
+    const second = (await store.findTask(competing.tasks[0]!.id))!.task;
+    await workflow.resumeTaskAfterInterruption({
+      projectId: second.projectId, taskId: second.id, action: "integrate",
+      attemptId: "attempt-competing", threadId: "thread-competing", turnId: "turn-competing",
+      executionStatus: "running",
+    });
+    expect(taskDispatcher.resumed).toHaveLength(0);
+    const { turnId: _turn, ...execution } = second.currentExecution!;
+    await store.saveTask(second.projectId, {
+      ...second, currentExecution: { ...execution, status: "pending" },
+    });
+    await workflow.recoverTask(second.id, execution.attemptId);
+    expect(taskDispatcher.resumed).toHaveLength(0);
+    // 两个旧项目都停在用户确认时，最早的一项仍能接受回复。
+    const first = (await store.findTask(taskId))!.task;
+    for (const [index, task] of [first, second].entries()) {
+      await store.saveTask(task.projectId, {
+        ...task, status: "waiting_for_input",
+        currentExecution: { ...task.currentExecution!, status: "waiting_for_input",
+          startedAt: new Date(observedAt.getTime() + index).toISOString() },
+      });
+    }
+    const waits = await integrationWaits(store);
+    expect(waits.has(first.id)).toBe(false);
+    expect(waits.get(second.id)?.id).toBe(first.id);
     activityBridge.close();
   });
 
