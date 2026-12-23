@@ -112,14 +112,15 @@ const parser = new Marked({
     },
   },
 });
-// 只用原问题里的候选项。自动推荐和自填答复走同一个带问题身份的命令。
 function Reply({
   target,
   choices,
+  inspection,
   reply,
 }: {
   target: DecisionReplyTarget;
   choices: string[];
+  inspection: boolean;
   reply: (input: DecisionReplyInput) => Promise<void>;
 }) {
   const [value, setValue] = useState("");
@@ -141,16 +142,16 @@ function Reply({
   return (
     <section className="ir-reply" aria-label="回复本次决定">
       {choices.length > 0 && (
-        <div className="ir-choices">
+        <div className={inspection ? "ir-shortcuts" : "ir-choices"}>
           {choices.map((choice, index) => (
             <button
               key={choice}
-              disabled={busy}
+              disabled={busy || (inspection && !!value.trim())}
               data-decision-choice={choice}
               onClick={() => void send(choice)}
             >
               {choice}
-              {index === 0 && <small>推荐</small>}
+              {!inspection && index === 0 && <small>推荐</small>}
             </button>
           ))}
         </div>
@@ -163,8 +164,8 @@ function Reply({
       >
         <textarea
           rows={1}
-          aria-label="其他意见"
-          placeholder={choices.length ? "其他意见，或继续追问…" : "写下你的意见…"}
+          aria-label={inspection ? "回复巡检任务" : "其他意见"}
+          placeholder={inspection ? "写下回复，或继续追问…" : choices.length ? "其他意见，或继续追问…" : "写下你的意见…"}
           value={value}
           disabled={busy}
           maxLength={20000}
@@ -212,15 +213,19 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
 export function Decision({
   question,
   target,
+  inspection = false,
   threadId,
   onSent,
 }: {
   question: string;
   target: DecisionReplyTarget | null;
+  inspection?: boolean;
   threadId?: string | null | undefined;
   onSent: () => void | Promise<void>;
 }) {
-  const { body, options } = decisionContent(question);
+  const { body, options } = inspection
+    ? { body: question, options: ["按你的建议来", "举例说明"] }
+    : decisionContent(question);
   async function submit(input: DecisionReplyInput) {
     await command("decision.reply", input);
     void onSent();
@@ -233,6 +238,7 @@ export function Decision({
           key={target.id + target.reportOpportunityId}
           target={target}
           choices={options}
+          inspection={inspection}
           reply={submit}
         />
       )}

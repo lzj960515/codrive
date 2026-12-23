@@ -223,7 +223,7 @@ function Reading({ task, view }: { task: Task; view: ViewProps }) {
         <h2>{task.title}</h2>
         {warning}
         {pending ? (
-          <Decision question={pending} target={target || null} threadId={null} onSent={refresh} />
+          <Decision inspection question={pending} target={target || null} onSent={refresh} />
         ) : (
           text && <Markdown text={text} />
         )}

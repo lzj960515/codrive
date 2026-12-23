@@ -952,6 +952,7 @@ describe("Milestone workflow", () => {
     const recovery = new RecoveryManager(env.store, env.workflow, {
       onNotification: () => () => {},
       readTurnStatus: async () => null,
+      readTurnText: async () => "",
       readTurnSnapshot: async () => ({
         threadStatus: "notLoaded",
         activeTurnIds: [],

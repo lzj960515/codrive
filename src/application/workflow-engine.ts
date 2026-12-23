@@ -91,7 +91,7 @@ import {
 } from "./planning-coordinator.js";
 import type { PlanningExecutor } from "./planning-executor.js";
 import type { RepositoryPathResolver } from "./repository-path-resolver.js";
-import { isThreadWriterConflict, type DispatchRequest, type TaskDispatcher, type TurnDispatchResult } from "./task-dispatcher.js";
+import { isThreadWriterConflict, usesInspectionConversation, type DispatchRequest, type TaskDispatcher, type TurnDispatchResult } from "./task-dispatcher.js";
 import {
   type CodexTurnFailure,
   defaultModelCapacityRetryDelaysMs,
@@ -1765,112 +1765,114 @@ export class WorkflowEngine {
   }
 
   submitReport(report: TaskReport): Promise<Task> {
-    return this.enqueue(async () => {
-      const found = await this.requireTask(report.taskId);
-      const execution = found.task.currentExecution;
-      const activities = await this.store.listTaskActivities(
-        found.project.id,
-        report.taskId,
+    return this.enqueue(() => this.acceptTaskReport(report));
+  }
+
+  private async acceptTaskReport(report: TaskReport): Promise<Task> {
+    const found = await this.requireTask(report.taskId);
+    const execution = found.task.currentExecution;
+    const activities = await this.store.listTaskActivities(
+      found.project.id,
+      report.taskId,
+    );
+    if (
+      execution?.attemptId === report.attemptId &&
+      (!execution.reportOpportunityId ||
+        !report.reportOpportunityId ||
+        execution.reportOpportunityId !== report.reportOpportunityId)
+    ) {
+      throw new WorkflowConflictError(
+        `Report opportunity does not match the current execution for ${report.taskId}`,
       );
-      if (
-        execution?.attemptId === report.attemptId &&
-        (!execution.reportOpportunityId ||
-          !report.reportOpportunityId ||
-          execution.reportOpportunityId !== report.reportOpportunityId)
-      ) {
-        throw new WorkflowConflictError(
-          `Report opportunity does not match the current execution for ${report.taskId}`,
-        );
-      }
-      const previousActivity = reportActivityForIdempotency(activities, report);
-      if (previousActivity) {
-        if (taskActivityMatchesReport(previousActivity, report))
-          return found.task;
-        throw new WorkflowConflictError(
-          `Report conflicts with the recorded result for ${report.taskId}`,
-        );
-      }
-      if (
-        !execution ||
-        execution.attemptId !== report.attemptId ||
-        !reportSubmissionStatuses.has(execution.status)
-      ) {
-        throw new WorkflowConflictError(
-          `Report does not match the current execution for ${report.taskId}`,
-        );
-      }
-      validateTaskReport(found.task, report, this.now());
-      if (report.outcome === "repair_authorized") {
-        const decision = projectTaskActivities(activities).latestDecisionRequest;
-        if (decision?.attemptId !== execution.attemptId || decision.action !== "investigate") {
-          throw new InvalidTaskReportError("请先在当前调查中请求用户决定，收到明确同意后再继续修复。");
-        }
-        if (execution.status === "waiting_for_input") {
-          await this.assertDecisionCanContinue(found.project, found.task);
-        }
-      }
-      if (found.task.source?.kind === "inspection" && execution.action === "integrate" &&
-          execution.status === "waiting_for_input" && !["needs_input", "blocked"].includes(report.outcome)) {
-        throw new WorkflowConflictError("请在原会话先用 resume-integration 重新取得合入资格。");
-      }
-      validateBoundWorkReport(execution, activities, report);
-
-      const repositoryPath = await this.repositoryPathForReport(
-        found.task,
-        execution,
-        activities,
-        report,
+    }
+    const previousActivity = reportActivityForIdempotency(activities, report);
+    if (previousActivity) {
+      if (taskActivityMatchesReport(previousActivity, report))
+        return found.task;
+      throw new WorkflowConflictError(
+        `Report conflicts with the recorded result for ${report.taskId}`,
       );
-
-      const activity = createTaskReportActivity({
-        activityId: this.createId("activity"),
-        projectId: found.project.id,
-        action: execution.action,
-        report,
-        ...(execution.workActivityId
-          ? { workActivityId: execution.workActivityId }
-          : {}),
-        ...(execution.threadId ? { threadId: execution.threadId } : {}),
-        ...(repositoryPath ? { repositoryPath } : {}),
-        occurredAt: this.now(),
-      });
-      // 原会话直接报告时，Codrive 尚未启动回合，后面不会再有 turn/completed。
-      const desktopReport = execution.status === "pending" && execution.threadId && !execution.turnId;
-      const task: Task = {
-        ...found.task,
-        currentExecution: {
-          ...execution,
-          ...(desktopReport ? { turnCompletedAt: activity.occurredAt } : {}),
-          submittedActivityId: activity.id,
-        },
-        updatedAt: this.now(),
-      };
-      await this.store.saveTask(found.project.id, task);
-      await this.recordEvent({
-        type: "task.activity_recorded",
-        projectId: found.project.id,
-        taskId: task.id,
-        attemptId: execution.attemptId,
-        ...(execution.threadId ? { threadId: execution.threadId } : {}),
-        data: { activity },
-      });
-
-      if (
-        report.outcome === "repair_authorized" ||
-        task.currentExecution!.turnCompletedAt ||
-        execution.status === "waiting_for_input"
-      ) {
-        const completed = await this.finalizeTaskReport(
-          found.project,
-          task,
-          report,
-          activity.occurredAt,
-        );
-        await this.reconcileInternal();
-        return completed;
+    }
+    if (
+      !execution ||
+      execution.attemptId !== report.attemptId ||
+      !reportSubmissionStatuses.has(execution.status)
+    ) {
+      throw new WorkflowConflictError(
+        `Report does not match the current execution for ${report.taskId}`,
+      );
+    }
+    validateTaskReport(found.task, report, this.now());
+    if (report.outcome === "repair_authorized") {
+      const decision = projectTaskActivities(activities).latestDecisionRequest;
+      if (decision?.attemptId !== execution.attemptId || decision.action !== "investigate") {
+        throw new InvalidTaskReportError("请先在当前调查中请求用户决定，收到明确同意后再继续修复。");
       }
-      return task;
+      if (execution.status === "waiting_for_input") {
+        await this.assertDecisionCanContinue(found.project, found.task);
+      }
+    }
+    if (found.task.source?.kind === "inspection" && execution.action === "integrate" &&
+        execution.status === "waiting_for_input" && !["needs_input", "blocked"].includes(report.outcome)) {
+      throw new WorkflowConflictError("请在原会话先用 resume-integration 重新取得合入资格。");
+    }
+    validateBoundWorkReport(execution, activities, report);
+
+    const repositoryPath = await this.repositoryPathForReport(
+      found.task,
+      execution,
+      activities,
+      report,
+    );
+
+    const activity = createTaskReportActivity({
+      activityId: this.createId("activity"),
+      projectId: found.project.id,
+      action: execution.action,
+      report,
+      ...(execution.workActivityId
+        ? { workActivityId: execution.workActivityId }
+        : {}),
+      ...(execution.threadId ? { threadId: execution.threadId } : {}),
+      ...(repositoryPath ? { repositoryPath } : {}),
+      occurredAt: this.now(),
     });
+    // 原会话直接报告时，Codrive 尚未启动回合，后面不会再有 turn/completed。
+    const desktopReport = execution.status === "pending" && execution.threadId && !execution.turnId;
+    const task: Task = {
+      ...found.task,
+      currentExecution: {
+        ...execution,
+        ...(desktopReport ? { turnCompletedAt: activity.occurredAt } : {}),
+        submittedActivityId: activity.id,
+      },
+      updatedAt: this.now(),
+    };
+    await this.store.saveTask(found.project.id, task);
+    await this.recordEvent({
+      type: "task.activity_recorded",
+      projectId: found.project.id,
+      taskId: task.id,
+      attemptId: execution.attemptId,
+      ...(execution.threadId ? { threadId: execution.threadId } : {}),
+      data: { activity },
+    });
+
+    if (
+      report.outcome === "repair_authorized" ||
+      task.currentExecution!.turnCompletedAt ||
+      execution.status === "waiting_for_input"
+    ) {
+      const completed = await this.finalizeTaskReport(
+        found.project,
+        task,
+        report,
+        activity.occurredAt,
+      );
+      await this.reconcileInternal();
+      return completed;
+    }
+    return task;
   }
 
   submitProjectReport(report: ProjectReport): Promise<Project> {
@@ -1893,6 +1895,7 @@ export class WorkflowEngine {
     taskId: string,
     attemptId: string,
     turnId: string,
+    finalAnswer = "",
   ): Promise<Task> {
     return this.enqueue(async () => {
       const found = await this.requireTask(taskId);
@@ -1940,6 +1943,20 @@ export class WorkflowEngine {
       const now = this.now();
       if (execution.submittedActivityId) {
         return this.finalizeSubmittedTaskReport(found.project, found.task);
+      }
+
+      // 只收录提问，任何授权和交付结论仍由显式报告驱动。
+      if (usesInspectionConversation(found.task) && execution.status === "running" &&
+          execution.threadId && finalAnswer.trim()) {
+        const reported = await this.acceptTaskReport({
+          taskId,
+          attemptId,
+          reportOpportunityId: execution.reportOpportunityId,
+          outcome: "needs_input",
+          summary: finalAnswer.trim().split(/\n\s*\n/, 1)[0]!,
+          question: finalAnswer,
+        });
+        return this.finalizeSubmittedTaskReport(found.project, reported);
       }
 
       const reportReminderCount = (execution.reportReminderCount ?? 0) + 1;

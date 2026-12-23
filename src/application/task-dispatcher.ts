@@ -47,3 +47,9 @@ export interface TaskDispatcher {
 export function isThreadWriterConflict(error: unknown, threadId: string): boolean {
   return error instanceof Error && error.message.includes(`thread ${threadId} already has an active writer`);
 }
+
+/** 这些阶段的巡检主会话可以直接向用户提问。执行结果和独立审查仍须明确汇报。 */
+export function usesInspectionConversation(task: Task): boolean {
+  return task.source?.kind === "inspection" &&
+    (task.currentExecution?.action === "investigate" || task.currentExecution?.action === "integrate");
+}

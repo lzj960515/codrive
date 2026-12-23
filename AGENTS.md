@@ -41,7 +41,7 @@ Scheduled blockers are persisted task-execution waits. They keep the action, att
 
 The HTTP surface has five read boundaries: board projection, product detail, project model settings, runtime settings and integrations, and Skill context. The board projection separates the default unarchived list, the explicit archived collection with its count, and a project-scoped snapshot for later refreshes. Writes use the unified `/api/commands` endpoint. State transitions and persisted project configuration belong to `WorkflowEngine`; validated runtime, integration, and project model inputs belong to `SystemSettingsService`, not route handlers.
 
-任务提示词只负责进入 `$codrive-task` 与独立审查；AI 读取仓库规则与当前阶段后，自主选择业务理解和业务图维护所需的 Skill。历史自动维护配置、任务来源与队列文件保留在磁盘，服务已移除专用安装检测、配置入口、CLI 调用和自动任务创建。已有任务沿普通生命周期继续处理，保留原仓库绑定与历史记录。
+任务提示词负责进入 `$codrive-task` 与独立审查。巡检调查与合入回合还会提示 Codrive 接收对话中的最终提问。AI 读取仓库规则与当前阶段后，自主选择业务理解和业务图维护所需的 Skill。历史自动维护配置、任务来源与队列文件保留在磁盘，服务已移除专用安装检测、配置入口、CLI 调用和自动任务创建。已有任务沿普通生命周期继续处理，保留原仓库绑定与历史记录。
 
 Socket.IO carries scoped invalidation signals, while HTTP remains authoritative for data. `BoardRealtimeGateway` authenticates the handshake, derives `project:<id>`, `task:<id>`, and `system` rooms from validated watch requests, and maps Store or system events to `project:changed`, `task:changed`, and `system:changed`. Archive and restore additionally emit `projects:changed` to authenticated connections so browsers reread only the default and archived project collections. Browser reconnects restore only the current watches and reread only those HTTP scopes.
 

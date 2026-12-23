@@ -557,6 +557,7 @@ function TaskBody({
       {question && (
         <Decision
           question={question}
+          inspection={task.source?.kind === "inspection"}
           target={detail.decisionReply}
           threadId={currentDecisionRequest.threadId ?? execution?.threadId}
           onSent={refresh}

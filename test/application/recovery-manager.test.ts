@@ -28,6 +28,7 @@ import {
 class StubNotifications implements NotificationSource {
   private readonly events = new EventEmitter();
   turnStatus: CodexTurnStatus | null = null;
+  readTurnText = vi.fn(async (_threadId: string, _turnId: string) => "");
   turnError: Error | null = null;
   turnSnapshot: CodexTurnSnapshot = {
     threadStatus: "idle",
@@ -141,6 +142,84 @@ describe("RecoveryManager", () => {
     await workflow.reconcile();
     notifications = new StubNotifications();
     recovery = new RecoveryManager(store, workflow, notifications);
+  });
+
+  async function startInspection() {
+    const { project, tasks } = await workflow.registerProject({
+      name: "巡检", repositoryPath: "/workspace/pulse", defaultBranch: "main",
+      productDocument: "# Pulse\n",
+      tasks: [{ title: "评论分析中断", description: "调查漏掉的评论", acceptanceCriteria: [],
+        source: { kind: "inspection", requestId: "2026-12-23" } }],
+    });
+    const id = tasks[0]!.id;
+    const execution = (await store.findTask(id))!.task.currentExecution!;
+    return { projectId: project.id, id, execution };
+  }
+
+  const explanation = [
+    "20 条帖子里的第一条抓不到评论，另外 19 条还要继续分析吗？",
+    "商家用 Pulse 看买家在问什么。系统先收录帖子，再逐条读取正文。",
+    "比如第 11 条有 24 条评论，但第一条连续失败，后面都没机会读取。",
+    "建议继续处理其余帖子，失败的仍重试。会多用一些采集请求。",
+    "你同意让其他帖子继续分析吗？",
+  ].join("\n\n");
+
+  it("巡检对话的最终提问原样进入看板，追问仍在原线程，重复通知不会再次派发", async () => {
+    const { projectId, id, execution } = await startInspection();
+    const complete = (turnId: string) => recovery.handleNotification({
+      method: "turn/completed", params: { turn: { id: turnId, status: "completed" } },
+    });
+    notifications.readTurnText.mockResolvedValue(explanation);
+    await complete(execution.turnId!);
+    const waiting = (await store.findTask(id))!.task;
+    expect(waiting.status).toBe("waiting_for_input");
+    expect(notifications.readTurnText).toHaveBeenCalledWith(execution.threadId, execution.turnId);
+    await complete(execution.turnId!);
+    await workflow.replyToDecision({
+      scope: "task", id, reportOpportunityId: waiting.currentExecution!.reportOpportunityId,
+      message: "这里的一批是什么意思？",
+    });
+    const next = (await store.findTask(id))!.task.currentExecution!;
+    expect(next.threadId).toBe(execution.threadId);
+    const expanded = "这里的一批指同时取回的 20 条帖子。\n\n" + explanation;
+    notifications.readTurnText.mockResolvedValue(expanded);
+    await complete(next.turnId!);
+    const restored = new ProjectStore(store.stateDirectory);
+    const activities = await restored.listTaskActivities(projectId, id);
+    expect(activities.map(a => [a.type, a.evidence?.question])).toEqual([
+      ["decision_requested", explanation], ["decision_requested", expanded],
+    ]);
+    expect((await restored.findTask(id))!.task.requestedAction).toBe("investigate");
+    expect(taskDispatcher.reminders).toHaveLength(0);
+  });
+
+  it("断线恢复时收录本轮巡检提问，显式回执优先", async () => {
+    const { projectId, id } = await startInspection();
+    notifications.turnStatus = "completed";
+    notifications.readTurnText.mockResolvedValue(explanation);
+    await recovery.recoverInterruptedExecutions();
+    const waiting = (await store.findTask(id))!.task;
+    expect(waiting.status).toBe("waiting_for_input");
+    await workflow.replyToDecision({
+      scope: "task", id, reportOpportunityId: waiting.currentExecution!.reportOpportunityId,
+      message: "请再查一次",
+    });
+    const next = (await store.findTask(id))!.task.currentExecution!;
+    await workflow.submitReport({ taskId: id, attemptId: next.attemptId, reportOpportunityId: next.reportOpportunityId,
+      outcome: "needs_input", summary: "还缺店铺范围", question: "要看哪家店？" });
+    await recovery.handleNotification({ method: "turn/completed", params: { turn: { id: next.turnId, status: "completed" } } });
+    expect((await store.listTaskActivities(projectId, id)).map(a => a.evidence?.question))
+      .toEqual([explanation, "要看哪家店？"]);
+    expect(notifications.readTurnText).toHaveBeenCalledTimes(1);
+  });
+
+  it("没有读到最终答复时仍走原补报告流程", async () => {
+    const { id, projectId, execution } = await startInspection();
+    notifications.readTurnText.mockRejectedValueOnce(new Error("thread unavailable"));
+    await recovery.handleNotification({ method: "turn/completed", params: { turn: { id: execution.turnId, status: "completed" } } });
+    expect(taskDispatcher.reminders).toHaveLength(1);
+    expect((await store.findTask(id))!.task.status).not.toBe("waiting_for_input");
+    expect(await store.listTaskActivities(projectId, id)).toHaveLength(0);
   });
 
   it("resumes an interrupted App Server turn in the same task execution", async () => {

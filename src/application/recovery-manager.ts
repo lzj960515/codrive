@@ -1,4 +1,5 @@
 import type { Milestone } from "../domain/milestone.js";
+import { usesInspectionConversation } from "./task-dispatcher.js";
 import type { WorkflowEngine } from "./workflow-engine.js";
 import type { CodexTurnSnapshot, CodexTurnStatus } from "./codex-gateway.js";
 import type {
@@ -26,6 +27,7 @@ interface SilentTurnInspection {
 }
 
 export interface NotificationSource {
+  readTurnText(threadId: string, turnId: string): Promise<string>;
   onNotification(
     listener: (notification: JsonRpcNotification) => void,
   ): () => void;
@@ -448,6 +450,19 @@ export class RecoveryManager {
     );
   }
 
+  /** 在工作流队列外读取已完成的指定回合；普通完成通知、重连和静默恢复共用。 */
+  private async completeTaskTurn(taskId: string, attemptId: string, turnId: string): Promise<void> {
+    const found = await this.store.findTask(taskId);
+    const execution = found?.task.currentExecution;
+    let answer = "";
+    if (found && usesInspectionConversation(found.task) && execution?.threadId &&
+        execution.attemptId === attemptId && execution.turnId === turnId &&
+        execution.status === "running" && !execution.submittedActivityId) {
+      answer = await this.notifications.readTurnText(execution.threadId, turnId).catch(() => "");
+    }
+    await this.workflow.completeTurn(taskId, attemptId, turnId, answer);
+  }
+
   private async handleCompletedTurn(
     notification: JsonRpcNotification,
   ): Promise<void> {
@@ -487,7 +502,7 @@ export class RecoveryManager {
         },
         () =>
           params.turn?.status === "completed"
-            ? this.workflow.completeTurn(
+            ? this.completeTaskTurn(
                 found.task.id,
                 taskExecution.attemptId,
                 turnId,
@@ -720,7 +735,7 @@ export class RecoveryManager {
       },
       async () => {
         if (decision === "complete") {
-          await this.workflow.completeTurn(
+          await this.completeTaskTurn(
             taskId,
             execution.attemptId,
             execution.turnId!,
@@ -883,7 +898,7 @@ export class RecoveryManager {
       return;
     }
     if (observation.decision === "complete") {
-      await this.workflow.completeTurn(
+      await this.completeTaskTurn(
         claim.taskId,
         claim.attemptId,
         claim.turnId,

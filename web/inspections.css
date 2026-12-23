@@ -94,6 +94,16 @@
 .ir-prose :not(pre)>code { padding: 2px 5px; font-size: .9em; background: var(--ir-hover); border-radius: 4px; }
 .ir-prose blockquote { margin: 1em 0; padding: 0 14px; border-left: 3px solid #abcdbf; }
 .ir-reply { margin-top: 18px; }
+.ir-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.ir-shortcuts button {
+  color: var(--ir-accent); border-color: #c9ded5; border-radius: 20px;
+  padding: 6px 14px; font-size: 14px; font-weight: 500;
+}
+.ir-shortcuts button:enabled:hover { background: var(--tint); border-color: #8ebfaa; }
+@media (pointer: coarse) {
+  .ir-shortcuts button { min-height: 44px; border-radius: 24px; }
+  .ir-shortcuts + form textarea { font-size: 16px; }
+}
 .ir-choices { flex-wrap: wrap; gap: 9px; margin-bottom: 13px; }
 .ir-choices button { padding: 10px 15px; text-align: left; color: #34433e; border-color: #d4dcd8; font-size: 14px; font-weight: 520; }
 .ir-choices button:hover { background: var(--ir-hover); }

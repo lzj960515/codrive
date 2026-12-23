@@ -1,6 +1,6 @@
 import type { ReasoningEffort } from "../domain/types.js";
 import type { CodexGateway } from "./codex-gateway.js";
-import { isThreadWriterConflict } from "./task-dispatcher.js";
+import { isThreadWriterConflict, usesInspectionConversation } from "./task-dispatcher.js";
 import type {
   DispatchRequest,
   TaskConversationAttachment,
@@ -124,6 +124,10 @@ export class CodexTaskDispatcher implements TaskDispatcher {
     const instruction = scheduledResume
       ? `请使用 $codrive-task 重新读取任务 ${request.task.id} 的当前上下文并继续原阶段`
       : `请使用 $codrive-task 处理任务 ${request.task.id} 的当前阶段`;
+    if (usesInspectionConversation(request.task)) {
+      return instruction + "。本轮由 Codrive 接收巡检对话。需要用户决定时，直接在最终答复中跟用户讲清楚并提问，不要调用 report 提交这份提问，也不用写按钮选项。" +
+        "请像用户已经追问「没懂，能举个例子吗」那样解释。其他阶段结果仍按技能汇报。";
+    }
     const codeReviewAvailable =
       isReviewConversation(request) &&
       this.skillAvailability.codeReviewSkillAvailable;
