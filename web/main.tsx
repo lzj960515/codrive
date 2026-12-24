@@ -523,7 +523,6 @@ function Board({ snapshot, filters, change }: { snapshot: Snapshot; filters: Fil
               <div className="lane-heading">
                 <i />
                 {title}
-                <span>{rows.length}</span>
                 {terminal && (
                   <button
                     className="icon-btn"
@@ -533,6 +532,7 @@ function Board({ snapshot, filters, change }: { snapshot: Snapshot; filters: Fil
                     <Icon />
                   </button>
                 )}
+                <span>{rows.length}</span>
               </div>
               <div className="lane-items">
                 {visible.map((task) => {
@@ -545,10 +545,10 @@ function Board({ snapshot, filters, change }: { snapshot: Snapshot; filters: Fil
                   const status = task.noAction ? "无需处理" : label(task.displayStatus);
                   return (
                     <article className="task-card" key={task.id} data-status={task.displayStatus}>
-                      <span>
-                        <em>{task.business || "#" + task.order}</em>
-                        {status}
-                      </span>
+                      <div className="task-meta">
+                        <span>{task.business || "任务 " + String(task.order).padStart(2, "0")}</span>
+                        <span className="task-state">{status}</span>
+                      </div>
                       <button data-task={task.id} onClick={() => change({ task: task.id })}>
                         {task.title}
                       </button>
