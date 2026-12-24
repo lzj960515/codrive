@@ -653,9 +653,9 @@ export class ProjectStore {
     }
     if (event.taskId) {
       try {
-        state.task = await this.readJson<Task>(
-          this.taskPath(event.projectId, event.taskId),
-        );
+        const task = await this.readJson<Task>(this.taskPath(event.projectId, event.taskId));
+        // 回复只在当前执行中临时保存，避免将原文写进永久事件历史。
+        if (!task.currentExecution?.queuedReply) state.task = task;
       } catch (error) {
         if (!isMissingFile(error)) throw error;
       }

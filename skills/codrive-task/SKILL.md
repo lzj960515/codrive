@@ -129,6 +129,8 @@ node <skill-directory>/scripts/codrive-task.mjs project-context <project-id>
 - 已从外部合入时，核实合入提交和环境状态，跳过合入操作。已关闭且未合入时核实关闭原因，用户已决定停止则按取消流程收尾，仍有待处理事项时报告当前事实和真正待决的问题。用实际结果或更新后的决定替换过期的合入请求，勿再次发起原合入操作。
 - 合入后运行集成测试。若用户明确要求到此结束，报 `completed` 写清生产状态。若还需决定是否发布，测试通过后按「巡检直接在原对话里商量」询问，在原会话说明验证结果和发布影响。用户已明确授权发布时，在 `work_required` 中记录授权范围和合入证据，交给后续 `work` 发布和线上回归。已同时同意合入和发布时，沿用该授权。
 
+任务 JSON 中 `currentExecution.status` 为 `queued_reply` 时，看板已经收下答复，仍在等候调度。让 Codrive 自动把答复送回原会话，排队期间不要修改 Git、重复申请接手或催用户再次确认。收到答复后，按当时提问的范围核对最新 MR 和测试结果，区分追问与授权。
+
 用户直接在原 Codex 对话接手时检查 context。仅当 `source.kind` 为 `inspection`、`requestedAction` 为 `integrate` 且任务 JSON 的 `currentExecution.status` 为 `waiting_for_input` 或 `waiting_for_resume` 时，在修改 Git 或报告 `completed`、`work_required`、`needs_review` 之前，使用当前身份重新取得合入资格。核实外部已合入的结果也按此步骤办理。
 
 ```text

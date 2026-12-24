@@ -30,6 +30,10 @@ svg.lucide { width:17px; height:17px; flex:none; stroke-width:1.8 }
 .decision { font-size:14px; line-height:1.65 }
 .decision .ir-prose { margin:0 0 15px }
 .decision .ir-reply { margin-bottom:10px }
+.queued-reply { display:grid; gap:6px; margin:18px 0; padding:14px 16px; border-radius:12px; background:#f0f7f4; color:#24443a; overflow-wrap:anywhere; line-height:1.6; }
+.queued-reply strong { display:flex; align-items:center; gap:6px; color:#14654e; font-size:14px; }
+.queued-reply div { white-space:pre-wrap; }
+.queued-reply small { color:#526961; font-size:13px; }
 .markdown-body { overflow-wrap:anywhere }
 .app-shell { display:grid; grid-template-columns:246px minmax(0,1fr); height:100dvh }
 .sidebar { display:flex; flex-direction:column; gap:8px; padding:0 12px 12px; background:#f6f8f7; border-right:1px solid var(--line); min-height:0; overflow:hidden }

@@ -29,6 +29,7 @@ const executionStatuses = new Set<string>([
   "awaiting_report",
   "waiting_for_input",
   "waiting_for_resume",
+  "queued_reply",
   "completed",
   "failed",
   "interrupted",
@@ -124,6 +125,13 @@ export function assertCurrentTask(task: Task): Task {
   }
   if (execution) {
     assertExecutionStatus(execution.status, "task execution");
+    if (execution.status === "queued_reply" && (
+      task.source?.kind !== "inspection" || task.status !== "integrating" ||
+      task.requestedAction !== "integrate" || execution.action !== "integrate" ||
+      !execution.threadId || !execution.submittedActivityId ||
+      typeof execution.queuedReply?.message !== "string" || !execution.queuedReply.message.trim() ||
+      !Number.isFinite(Date.parse(execution.queuedReply.queuedAt))
+    )) throw new Error(`Invalid queued reply for task ${task.id}`);
   }
   if (
     ["review", "integrate"].includes(task.requestedAction ?? "") &&

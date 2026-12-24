@@ -15,6 +15,7 @@ const occupiedExecutionStatuses = new Set([
   "awaiting_report",
   "waiting_for_input",
   "waiting_for_resume",
+  "queued_reply",
 ]);
 
 /** 看板状态表示工作阶段；取消资格取决于本轮是否仍在执行。 */

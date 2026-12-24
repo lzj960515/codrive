@@ -206,6 +206,7 @@ export type ExecutionStatus =
   | "awaiting_report"
   | "waiting_for_input"
   | "waiting_for_resume"
+  | "queued_reply"
   | "completed"
   | "failed"
   | "interrupted";
@@ -232,6 +233,7 @@ export interface TaskExecution {
   submittedActivityId?: string;
   workActivityId?: string;
   scheduledResume?: ScheduledTaskResume;
+  queuedReply?: { message: string; queuedAt: string };
   reportReminderCount?: number;
   leaseExpiresAt?: string;
 }

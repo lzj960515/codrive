@@ -32,6 +32,7 @@ export async function createTaskDetailView(
         workActivityId: task.currentExecution.workActivityId ?? null,
         threadId: task.currentExecution.threadId ?? null,
         turnId: task.currentExecution.turnId ?? null,
+        ...(task.currentExecution.queuedReply ? { queuedReply: task.currentExecution.queuedReply } : {}),
         scheduledResume: task.currentExecution.scheduledResume
           ? {
               reason: task.currentExecution.scheduledResume.reason,
@@ -41,7 +42,7 @@ export async function createTaskDetailView(
       }
     : null;
   const currentDecisionRequest =
-    task.currentExecution?.status === "waiting_for_input" &&
+    (task.currentExecution?.status === "waiting_for_input" || task.currentExecution?.status === "queued_reply") &&
     task.currentExecution.submittedActivityId
       ? (activities.find(
           ({ id, type }) =>

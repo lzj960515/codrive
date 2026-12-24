@@ -107,7 +107,10 @@ export function taskLifecycleState(task: Task): LifecycleState {
       ? {
           attemptId: task.currentExecution.attemptId,
           action: task.currentExecution.action,
-          executionStatus: task.currentExecution.status,
+          // 排队由 decision.reply_queued 事件表达，避免队列清空后旧版仍因未知状态拒读整份历史。
+          ...(task.currentExecution.status === "queued_reply"
+            ? {}
+            : { executionStatus: task.currentExecution.status }),
           ...(task.currentExecution.threadId
             ? { threadId: task.currentExecution.threadId }
             : {}),

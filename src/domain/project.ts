@@ -12,6 +12,7 @@ const archiveBlockingExecutionStatuses = new Set<ExecutionStatus>([
   "awaiting_report",
   "waiting_for_input",
   "waiting_for_resume",
+  "queued_reply",
 ]);
 
 export type ProjectArchiveBlocker =

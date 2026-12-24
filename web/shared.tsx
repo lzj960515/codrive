@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { ArrowUp, ArrowUpRight } from "lucide-react";
+import { ArrowUp, ArrowUpRight, Clock3 } from "lucide-react";
 import { Marked } from "marked";
 import { decisionContent } from "../src/domain/slack-decision.js";
 import type { DecisionReplyInput, DecisionReplyTarget } from "../src/domain/decision-reply.js";
@@ -53,6 +53,7 @@ const statusLabels: Record<string, string> = {
   integrating: "合入中",
   done: "已完成",
   waiting_for_integration: "等待合入",
+  queued_reply: "回复已排队",
   running: "自动推进",
   paused: "已暂停",
   work: "工作",
@@ -182,7 +183,7 @@ function Reply({
         </button>
       </form>
       {error && <p role="alert">{error}</p>}
-      {busy && <p role="status">{status === "sent" ? "已回复，任务正在继续" : "发送中…"}</p>}
+      {busy && <p role="status">{status === "sent" ? "已收到回复" : "发送中…"}</p>}
     </section>
   );
 }
@@ -209,6 +210,16 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     />
   );
 });
+
+export function QueuedReply({ message, wait }: { message: string; wait?: string | undefined }) {
+  return (
+    <div className="queued-reply" role="status">
+      <strong><Clock3 size={16} />回复已排队</strong>
+      <div>{message}</div>
+      <small>{wait || "有空位且原会话空闲时会自动发送，无需再次点击。"}</small>
+    </div>
+  );
+}
 
 export function Decision({
   question,

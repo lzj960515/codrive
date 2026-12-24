@@ -16,7 +16,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { command, Decision, formatTime, label, Markdown } from "./shared";
+import { command, Decision, formatTime, label, Markdown, QueuedReply } from "./shared";
 import type { Detail, Snapshot, Workspace } from "./useWorkspace";
 import "./details.css";
 
@@ -585,7 +585,9 @@ function TaskBody({
           </small>
         </div>
       )}
-      {task.integrationWait && <p className="detail-notice">{task.integrationWait.message}</p>}
+      {execution?.queuedReply ? (
+        <QueuedReply message={execution.queuedReply.message} wait={task.integrationWait?.message} />
+      ) : task.integrationWait && <p className="detail-notice">{task.integrationWait.message}</p>}
       {execution && !question && (
         <div className="detail-notice" aria-label="当前执行">
           <div className="detail-row">

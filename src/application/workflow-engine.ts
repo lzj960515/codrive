@@ -135,6 +135,7 @@ const reportableExecutionStatuses = new Set([
   ...activeExecutionStatuses,
   "waiting_for_input",
   "waiting_for_resume",
+  "queued_reply",
 ]);
 const reportSubmissionStatuses = new Set([
   "pending",
@@ -1009,7 +1010,7 @@ export class WorkflowEngine {
     if (
       !(await this.restrictedTaskIds(project.id)).has(task.id) ||
       !task.currentExecution ||
-      ["waiting_for_input", "waiting_for_resume"].includes(
+      ["waiting_for_input", "waiting_for_resume", "queued_reply"].includes(
         task.currentExecution.status,
       )
     )
@@ -1124,6 +1125,11 @@ export class WorkflowEngine {
   }
 
   private async assertCanResumeTask(project: Project, task: Task): Promise<void> {
+    const wait = await this.taskResumeWait(project, task);
+    if (wait) throw new WorkflowConflictError(wait);
+  }
+
+  private async taskResumeWait(project: Project, task: Task): Promise<string | null> {
     if (!(await this.taskCanContinue(project, task)))
       throw new WorkflowConflictError(
         "当前任务仍在等待里程碑决定或前置任务，请先处理对应事项。",
@@ -1133,12 +1139,11 @@ export class WorkflowEngine {
       countActiveTasks(snapshot.tasks) >=
       projectConcurrencyLimit(project, this.maxConcurrentTasks)
     )
-      throw new WorkflowConflictError(
-        "项目当前运行名额已满，请等待正在执行的任务结束后再回复。",
-      );
+      return "项目当前运行名额已满，请等待正在执行的任务结束后再回复。";
     if (task.requestedAction === "integrate" && (await integrationWaits(this.store)).has(task.id)) {
-      throw new WorkflowConflictError("仓库当前正在合入其他任务，请等它结束后再继续。");
+      return "仓库当前正在合入其他任务，请等它结束后再继续。";
     }
+    return null;
   }
 
   private resumeInspectionIntegration(
@@ -1189,17 +1194,44 @@ export class WorkflowEngine {
       input,
       taskDecisionReply(project, task, activities),
     );
-    await this.assertCanResumeTask(project, task);
+    const wait = await this.taskResumeWait(project, task);
+    const queueable = task.source?.kind === "inspection" && task.requestedAction === "integrate";
+    if (wait && !queueable) throw new WorkflowConflictError(wait);
+    if (!wait) {
+      const started = await this.startTaskReply(project, task, message);
+      if (started) return started;
+      if (!queueable) throw new WorkflowConflictError("原会话仍在处理上一轮，请等它结束后再发送。");
+    }
+
+    const queuedAt = this.now();
+    const queued: Task = {
+      ...task,
+      status: "integrating",
+      currentExecution: {
+        ...task.currentExecution!,
+        status: "queued_reply",
+        queuedReply: { message, queuedAt },
+      },
+      updatedAt: queuedAt,
+    };
+    await this.store.saveTask(project.id, queued);
+    await this.recordEvent({
+      type: "decision.reply_queued",
+      projectId: project.id,
+      taskId: task.id,
+      attemptId: queued.currentExecution!.attemptId,
+      threadId: queued.currentExecution!.threadId!,
+      before: taskLifecycleState(task),
+      after: taskLifecycleState(queued),
+    });
+    return queued;
+  }
+
+  private async startTaskReply(project: Project, task: Task, message: string): Promise<Task | null> {
     const threadId = task.currentExecution!.threadId!;
     const taskForTurn = this.prepareTaskForTurn(project, task, {
       rotateReportOpportunity: true,
     });
-    const request = await this.taskDispatchRequest(project, taskForTurn);
-    await this.dispatcher.resumeThread(request, threadId);
-    if (await this.dispatcher.isThreadActive(threadId))
-      throw new WorkflowConflictError(
-        "原会话仍在处理上一轮，请等它结束后再发送。",
-      );
     const execution = taskForTurn.currentExecution!;
     const pending: Task = {
       ...taskForTurn,
@@ -1210,23 +1242,35 @@ export class WorkflowEngine {
     delete pending.currentExecution!.turnCompletedAt;
     delete pending.currentExecution!.finishedAt;
     delete pending.currentExecution!.reportReminderCount;
-    await this.store.saveTask(project.id, pending);
-    let turnId: string;
+    delete pending.currentExecution!.queuedReply;
+    const request = await this.taskDispatchRequest(project, pending);
+    // 排队期间保留原话，直到 App Server 接收。重启时仍按答复恢复，避免变成普通合入指令。
+    const queued = execution.status === "queued_reply";
+    const start = async (): Promise<TurnDispatchResult> => {
+      await this.dispatcher.resumeThread(request, threadId);
+      if (await this.dispatcher.isThreadActive(threadId)) return { status: "conversation_active" };
+      if (!queued) await this.store.saveTask(project.id, pending);
+      return this.dispatcher.replyToDecision(request, threadId, message);
+    };
+    let dispatch: TurnDispatchResult;
     try {
-      const dispatch = await this.dispatcher.replyToDecision(
-        { ...request, task: pending },
-        threadId,
-        message,
-      );
-      if (dispatch.status !== "started")
-        throw new WorkflowConflictError(
-          "原会话仍在处理上一轮，请等它结束后再发送。",
-        );
-      turnId = dispatch.turnId;
+      dispatch = task.source?.kind === "inspection" && execution.action === "integrate"
+        ? await dispatchWhenAvailable(threadId, start)
+        : await start();
     } catch (error) {
-      await this.store.saveTask(project.id, task);
-      throw error;
+      if (!queued) {
+        await this.store.saveTask(project.id, task);
+        throw error;
+      }
+      // App Server 重连期间仍保存用户原话，交给下一次恢复扫描。
+      await this.recordRecoverySuppressed(project.id, task, execution.attemptId, "queued_reply_dispatch_failed");
+      return null;
     }
+    if (dispatch.status === "conversation_active") {
+      if (!queued) await this.store.saveTask(project.id, task);
+      return null;
+    }
+    const turnId = dispatch.turnId;
     const turnStartedAt = this.now();
     const running: Task = {
       ...pending,
@@ -2897,7 +2941,7 @@ export class WorkflowEngine {
       const running: Task = {
         ...taskForTurn,
         status: statusForTaskAction(execution.action),
-        currentExecution: executionWithoutScheduledResume({
+        currentExecution: executionWithoutWait({
           ...execution,
           status: "running",
           turnId: dispatch.turnId,
@@ -3067,7 +3111,10 @@ export class WorkflowEngine {
       ) {
         continue;
       }
-      const dispatched = await this.dispatchTask(current.project, current.task);
+      const reply = current.task.currentExecution?.queuedReply;
+      const dispatched = reply
+        ? await this.startTaskReply(current.project, current.task, reply.message)
+        : await this.dispatchTask(current.project, current.task);
       if (!dispatched) continue;
       activeCountByProject.set(current.project.id, activeCount + 1);
     }
@@ -3875,7 +3922,7 @@ export class WorkflowEngine {
     const blocked: Task = {
       ...task,
       status: "blocked",
-      currentExecution: executionWithoutScheduledResume({
+      currentExecution: executionWithoutWait({
         ...task.currentExecution!,
         status: "failed",
         finishedAt: now,
@@ -3910,7 +3957,7 @@ export class WorkflowEngine {
     const restartable: Task = execution
       ? {
           ...current,
-          currentExecution: executionWithoutScheduledResume({
+          currentExecution: executionWithoutWait({
             ...execution,
             status: "interrupted",
             finishedAt: this.now(),
@@ -3958,7 +4005,7 @@ export class WorkflowEngine {
       cancellation,
       ...(execution
         ? {
-            currentExecution: executionWithoutScheduledResume({
+            currentExecution: executionWithoutWait({
               ...execution,
               status: "interrupted" as const,
               finishedAt: now,
@@ -4420,7 +4467,7 @@ function canDispatchTask(task: Task): boolean {
   if (!task.requestedAction) return false;
   if (task.status === "blocked") return false;
   if (!task.currentExecution) return true;
-  return task.currentExecution.status === "completed";
+  return task.currentExecution.status === "completed" || task.currentExecution.status === "queued_reply";
 }
 
 function hasActiveTaskExecution(task: Task): boolean {
@@ -4504,6 +4551,8 @@ function archiveExecutionStatusLabel(status: ExecutionStatus): string {
       return "等待输入";
     case "waiting_for_resume":
       return "计划等待";
+    case "queued_reply":
+      return "回复排队中";
     default:
       return status;
   }
@@ -4517,7 +4566,9 @@ function compareTaskDispatchCandidates(
     task.requestedAction === "work" || task.requestedAction === "investigate" ? 1 : 0;
   return (
     actionPriority(left.task) - actionPriority(right.task) ||
-    left.task.updatedAt.localeCompare(right.task.updatedAt) ||
+    (left.task.currentExecution?.queuedReply?.queuedAt ?? left.task.updatedAt).localeCompare(
+      right.task.currentExecution?.queuedReply?.queuedAt ?? right.task.updatedAt,
+    ) ||
     left.project.id.localeCompare(right.project.id) ||
     left.task.order - right.task.order ||
     left.task.id.localeCompare(right.task.id)
@@ -4726,11 +4777,11 @@ function resetScheduledWakeAttempt(
   return { ...waiting, resumeAt };
 }
 
-function executionWithoutScheduledResume(
+function executionWithoutWait(
   execution: NonNullable<Task["currentExecution"]>,
 ): NonNullable<Task["currentExecution"]> {
-  const { scheduledResume: _scheduledResume, ...withoutSchedule } = execution;
-  return withoutSchedule;
+  const { scheduledResume: _schedule, queuedReply: _reply, ...rest } = execution;
+  return rest;
 }
 
 function commandResultTarget(result: unknown): {

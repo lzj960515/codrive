@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkflowEngine } from "../../src/application/workflow-engine.js";
 import { createTaskReportActivity } from "../../src/domain/task-activity.js";
@@ -408,7 +408,7 @@ describe("巡检任务", () => {
     expect((await store.listTaskActivities(projectId, first)).at(-1)?.type).toBe("integration_completed");
   });
 
-  it("Codex 原会话接手时不另派发，合入决定等待期间释放名额，接手前重新取得", async () => {
+  it.each(["自动发送", "取消任务"])("巡检合入回复在同仓占用时排队，重启后%s", async (result) => {
     const { first, second } = await startInspection();
     for (const taskId of [first, second]) {
       const waiting = await finishTaskExecution(taskId, {
@@ -442,14 +442,53 @@ describe("巡检任务", () => {
     await finishTaskExecution(second, { outcome: "needs_input", summary: "另一个 MR", question: "是否合入？" });
     await resume();
     const waitingSecond = await identity(second);
+    const before = (await store.findTask(second))!.task.currentExecution!;
+    const message = "只合到 master 验证，先别发布。";
+    const send = vi.spyOn(taskDispatcher, "replyToDecision");
     const secondReply = () => workflow.replyToDecision({
-      scope: "task", id: second, reportOpportunityId: waitingSecond.reportOpportunityId, message: "合并",
+      scope: "task", id: second, reportOpportunityId: waitingSecond.reportOpportunityId, message,
     });
-    await expect(secondReply()).rejects.toThrow(/合入其他任务/);
+    await expect(secondReply()).resolves.toMatchObject({
+      status: "integrating",
+      currentExecution: { ...before, status: "queued_reply", queuedReply: { message, queuedAt: now.toISOString() } },
+    });
+    expect(send).not.toHaveBeenCalled();
+    await expect(secondReply()).rejects.toThrow(/已回复/);
+    await expect(workflow.retryTask(second)).rejects.toThrow(/still active/);
+    store = new ProjectStore(store.stateDirectory);
+    workflow = new WorkflowEngine(store, taskDispatcher, { maxConcurrentTasks: 2, models, now: () => now.toISOString() },
+      new TestRepositoryPathResolver(), projectExecutor);
+    await workflow.reconcile();
+    expect(send).not.toHaveBeenCalled();
+    if (result === "取消任务") {
+      await workflow.cancelTask(second, { cancelledBy: "user", decisionBasis: "user_confirmed", reason: "停止处理" });
+    }
+    taskDispatcher.beforeResumeThread = async (_, threadId) => {
+      if (threadId === before.threadId) throw new Error(`thread ${threadId} already has an active writer`);
+    };
     const merged = await workflow.submitReport({ ...await identity(first), outcome: "completed", summary: "已合入", mergedCommit: "merged" });
     expect(merged.status).toBe("done");
-    await secondReply();
-    expect((await store.findTask(second))!.task.currentExecution!.status).toBe("running");
+    expect(send).not.toHaveBeenCalled();
+    if (result === "自动发送") {
+      taskDispatcher.beforeResumeThread = async () => { throw new Error("App Server disconnected"); };
+      await workflow.reconcile();
+      expect((await store.findTask(second))!.task.currentExecution?.queuedReply?.message).toBe(message);
+    }
+    taskDispatcher.beforeResumeThread = async () => {};
+    await workflow.reconcile();
+    await workflow.reconcile();
+    const after = (await store.findTask(second))!.task;
+    expect(after.currentExecution).not.toHaveProperty("queuedReply");
+    if (result === "取消任务") {
+      expect(after.status).toBe("cancelled");
+      expect(send).not.toHaveBeenCalled();
+    } else {
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.anything(), before.threadId, message);
+      expect(after.currentExecution).toMatchObject({
+        status: "running", attemptId: before.attemptId, threadId: before.threadId, workActivityId: before.workActivityId,
+      });
+      expect(after.currentExecution!.reportOpportunityId).not.toBe(before.reportOpportunityId);
+    }
   });
 });
 

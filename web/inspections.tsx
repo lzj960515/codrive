@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ScopePicker } from "./inspection-scope";
-import { api, Decision, Markdown } from "./shared";
+import { api, Decision, Markdown, QueuedReply } from "./shared";
 import * as Popover from "@radix-ui/react-popover";
 import { DayPicker } from "react-day-picker";
 import { zhCN } from "react-day-picker/locale";
@@ -123,6 +123,7 @@ function Calendar({ dates, date, pick }: { dates: string[]; date: string; pick: 
 
 function state(task: Task, label: ViewProps["label"]) {
   if (task.status === "waiting_for_input") return { name: "待你决定", kind: "waiting", icon: CircleHelp };
+  if (task.executionStatus === "queued_reply") return { name: label(task.displayStatus), kind: "active", icon: Clock3 };
   if (task.noAction) return { name: "无需处理", kind: "quiet", icon: CircleMinus };
   if (task.scheduledResume) return { name: "等待复查", kind: "active", icon: Clock3 };
   if (task.status === "blocked") return { name: "执行受阻", kind: "blocked", icon: TriangleAlert };
@@ -194,10 +195,11 @@ function Reading({ task, view }: { task: Task; view: ViewProps }) {
   const raw = data?.taskDocumentContent || data?.taskDocumentError || data?.task.description;
   const latest = history.find((a) => !["decision_requested", "execution_recovered"].includes(a.type));
   const problem = request?.evidence?.question;
-  const pending = task.status === "waiting_for_input" && problem;
+  const queued = task.executionStatus === "queued_reply";
+  const pending = (task.status === "waiting_for_input" || queued) && problem;
   const text = latest?.summary || raw;
   const target =
-    pending &&
+    pending && !queued &&
     snapshot.project.scheduling === "running" &&
     !snapshot.project.archivedAt &&
     data?.decisionReply;
@@ -226,6 +228,9 @@ function Reading({ task, view }: { task: Task; view: ViewProps }) {
           <Decision inspection question={pending} target={target || null} onSent={refresh} />
         ) : (
           text && <Markdown text={text} />
+        )}
+        {queued && active?.queuedReply && (
+          <QueuedReply message={active.queuedReply.message} wait={task.integrationWait?.message} />
         )}
         {!data && !warning && (
           <div className="ir-loading" role="status">

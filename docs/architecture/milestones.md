@@ -61,8 +61,7 @@ interrupted. Its own App Server uses `thread_unload_delay_secs=0`; per-conversat
 operations wait for `thread/closed` before resuming and starting the next turn.
 A failed start also releases the subscription when a fresh snapshot confirms an
 idle conversation. Submitting a report alone does not release an active turn.
-Codex App can still hold an independent writer lock: a conflicting board reply
-asks the user to release that application and retry, preserving the decision.
+Codex App 仍可能持有独立的写入锁。巡检合入回复会加入下方的[合入队列](#合入按实际仓库排队)，其他问题保留原有的冲突提示。
 
 ## Completion and conversations
 
@@ -102,7 +101,7 @@ Codrive 发起巡检调查或合入时会在提示中说明本轮接收对话。
 
 1. 巡检任务登记时直接排入调查队列，按项目并发名额在各自主会话执行只读调查 `investigate`。调查结论为 `no_action` 时直接结束。值得修复时先在对话里征询意见。
 2. 用户明确同意后，同一会话以 `repair_authorized` 进入 `work`，使用新的报告机会。追问和补证仍在调查阶段。用户意图由当前会话结合上下文判断。
-3. 真正的交付走独立审查。通过后回主会话核对 MR 和授权，需要用户决定时在合入阶段提问。等待期间释放仓库合入名额。看板回复会先重新取得资格，桌面端直接接手时用 `resume-integration`。合入、生产发布和数据处理按各自授权范围推进。
+3. 真正的交付走独立审查。通过后回主会话核对 MR 和授权，需要用户决定时在合入阶段提问。等待期间释放仓库合入名额。看板先接收回复，取得资格后发回原会话，桌面端直接接手时用 `resume-integration`。合入、生产发布和数据处理按各自授权范围推进。
 4. 看板通过 `GET /api/projects/:projectId/inspections` 获取日期列表和所选报告，省略 `date` 查询参数时取最近一份。任务活动、问题和回复沿用任务详情及 `decision.reply`。GitLab 状态由任务会话在征询和执行前读取，页面不轮询 GitLab。
 
 ## Project workspace
@@ -136,7 +135,11 @@ Agent-directed and project cancellation retain their explicit interruption path.
 
 调度和看板按任务当前绑定的 `workActivityId` 查找对应的 `work_completed.evidence.repositoryPath`。这条路径在提交工作结果时由 Git 的共享目录确定。没有仓库证据时，先用已有任务来源的仓库路径，再回退到项目登记路径。仅读取内存中的合入任务与工作记录。
 
-等待原会话接通时继续保留本仓库名额。巡检等待用户决定、任务进入计划等待时释放名额。手动重试、原会话接手、定时恢复和中断恢复也检查同仓竞争。升级时如同一仓库已有多条等待启动或等待答复的记录，优先恢复最早一条。调度顺序不改变修复、合入、发布的授权范围。
+巡检合入时，用户点击快捷回复或手动输入一次即可。同仓合入、项目并发已满或原会话忙时，任务转入 `integrating`，执行状态为 `queued_reply`。在原执行的 `queuedReply` 暂存原文和排队时间，沿用当前问题、原会话和工作成果。排队不占用项目和仓库名额。旧问题、重复回复、暂停项目和前置限制仍按原规则处理。
+
+任务调度、服务启动和定期恢复会按排队时间重新检查。原会话占用或启动失败时保留原话，下次调度自动重试。发送成功后轮换报告机会，清除排队内容。取消任务时也会清除。原文只暂存于任务文件，事件历史不留副本。旧版不识别仍在排队的执行，回退前先排空队列。排队的追问仍按追问处理，合入授权只涵盖用户同意的范围。
+
+新合入任务等待原会话接通时继续保留本仓库名额。巡检等待用户决定、任务进入计划等待时释放名额。手动重试、原会话接手、定时恢复和中断恢复也检查同仓竞争。升级时如同一仓库已有多条等待启动或等待答复的记录，优先恢复最早一条。调度顺序不改变修复、合入、发布的授权范围。
 
 ### 原会话占用与计划接手
 
