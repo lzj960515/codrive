@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { ModelRoutingSettings } from "../domain/types.js";
+import type { InspectionSchedule } from "../domain/inspection-schedule.js";
 import type { SlackConfig } from "../domain/slack.js";
 
 export interface CodriveConfig {
@@ -16,6 +17,7 @@ export interface CodriveConfig {
   stateDirectory: string;
   codexExecutable?: string;
   slack?: SlackConfig;
+  inspectionSchedules?: Record<string, InspectionSchedule>;
   /** 保留历史配置的读取契约；运行时已停用该集成。 */
   semanticAtlas?: {
     automaticMaintenance: boolean;

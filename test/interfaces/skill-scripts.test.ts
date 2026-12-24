@@ -59,6 +59,8 @@ describe("bundled Skill scripts", () => {
       store,
       workflow,
       settingsService: {
+        readInspectionSchedule: async () => null,
+        updateInspectionSchedule: async () => { throw new Error("Unexpected schedule change"); },
         read: async () => ({ settings: runtimeSettings, availableModels: [] }),
         update: async (settings: typeof runtimeSettings) => {
           runtimeSettings = settings;

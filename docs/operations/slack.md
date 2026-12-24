@@ -210,7 +210,7 @@ node <codrive-control-skill>/scripts/codrive-control.mjs slack-send-file --json 
 
 ## 主动发送 Slack 报告
 
-[巡检看板](../architecture/milestones.md#巡检任务)由 Codex 定时任务直接登记。以下命令适用于明确要求发到 Slack 的报告。
+[巡检看板](../architecture/milestones.md#巡检任务)由 Codrive 按项目巡检计划发起，巡检会话直接登记。以下命令适用于明确要求发到 Slack 的报告。
 
 报告命令使用现有 Control 脚本：
 

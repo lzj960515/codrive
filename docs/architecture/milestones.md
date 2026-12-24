@@ -89,7 +89,17 @@ The four managed Skills remain the entry points: Forge registers product goals, 
 
 定时巡检技能在每轮开始时读取该项目的清单，筛选本轮检查对象和待登记问题。保存范围不改写日报、既有任务或运行中的巡检。清单属于项目文件，保存后由本地工作副本直接使用，Codrive 不提交 Git。
 
-定时检查由 Codex 发起。每轮用 `codrive-work inspection` 调用 `project.record_inspection`，一次提交计划日期 `date`、报告正文 `markdown` 和本轮任务 `tasks`。服务把报告和本轮新建的任务 ID 写入项目事件 `project.inspection_recorded`。报告可以没有任务。来源为 `inspection`，使用日期作为同批请求的标识，不带 Slack 回执。不同日期的发现各自建单，旧任务保留原始来源。
+### 巡检计划
+
+项目在 `.agents/skills/` 中提供一个名称以 `-daily-inspection` 结尾的技能后，巡检页显示「巡检计划」。在这里勾选星期、设置上海时间并保存。启停立即生效，暂停只影响之后的定时巡检。已有任务和日报保持原状。归档和取消的项目只读，暂停调度的项目暂不启动巡检。
+
+本机 `config.json` 的 `inspectionSchedules` 按项目 ID 保存启停、星期、时间和最近启动日期。新项目初始暂停。Codrive 在计划分钟内启动独立 Codex 主会话，采用项目的模型设置，未覆盖时沿用全局配置。当天已经启动或已有日报时不再启动。服务需要在计划时间运行，错过的计划不补跑。接管已有 Codex 原生计划时须暂停原计划。
+
+每次从上一排定日期查到昨天，逐日统计。例如只勾周一、周四，周四查周一到周三，周一查上周四到周日。暂停期间不累积待补任务。
+
+### 巡检记录
+
+每轮用 `codrive-work inspection` 调用 `project.record_inspection`，一次提交计划日期 `date`、报告正文 `markdown` 和本轮任务 `tasks`。服务把报告和本轮新建的任务 ID 写入项目事件 `project.inspection_recorded`。报告可以没有任务。来源为 `inspection`，使用日期作为同批请求的标识，不带 Slack 回执。不同日期的发现各自建单，旧任务保留原始来源。
 
 巡检登记可以为每项任务提供一个 `business` 业务名。它随巡检来源保存在 `source.business`，列表在状态旁显示登记时的名称。后来调整巡检范围时，以前的标签保持原样。未提供名称时不显示标签。业务名不参与去重或调度。
 

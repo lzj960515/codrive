@@ -282,6 +282,32 @@ describe("HTTP API", () => {
     return taskDocumentPath;
   }
 
+  it("巡检计划按项目保存，支持周末、暂停和恢复，拒绝空星期和无效时间", async () => {
+    const { project } = await store.createProject({
+      name: "巡检", repositoryPath: testRepositoryPath, defaultBranch: "main", productDocument: "# 测试", tasks: [],
+    });
+    const url = "/api/projects/" + project.id + "/inspection-schedule";
+    const headers = { "x-codrive-token": "secret" };
+    const read = async () => (await server.inject({ url, headers })).json().schedule;
+    const save = (payload: object) => server.inject({ url, headers, method: "PUT", payload });
+    const input = { enabled: true, weekdays: [6, 7], time: "08:15" };
+    expect(await read()).toBeNull();
+    expect((await save(input)).statusCode).toBe(409);
+    const skill = join(testRepositoryPath, ".agents", "skills", "pietra-daily-inspection");
+    await mkdir(skill, { recursive: true });
+    await writeFile(join(skill, "SKILL.md"), "# 巡检");
+    expect(await read()).toMatchObject({ enabled: false, weekdays: [1, 2, 3, 4, 5], time: "09:00" });
+    expect((await save(input)).statusCode).toBe(200);
+    expect(await read()).toEqual({ ...input, lastStartedOn: null });
+    expect((await save({ ...input, enabled: false })).statusCode).toBe(200);
+    for (const change of [{ weekdays: [] }, { time: "24:00" }, { weekdays: [8] }, { lastStartedOn: "2026-12-24" }]) {
+      expect((await save({ ...input, ...change })).statusCode).toBe(400);
+    }
+    expect((await read()).enabled).toBe(false);
+    expect((await save(input)).statusCode).toBe(200);
+    expect(await read()).toMatchObject(input);
+  });
+
   it("exposes cancellation for idle work and rejects a stale request after execution starts", async () => {
     const created = await registerProject();
     const task = created.tasks[0]!;

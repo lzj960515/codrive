@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 
 import type {
+  SystemSettingsService,
   ProjectModelSettingsInput,
   RuntimeSettingsInput,
 } from "../../application/system-settings-service.js";
@@ -18,6 +19,7 @@ import {
   WorkflowConflictError,
 } from "../../domain/errors.js";
 import { hasProductFacts } from "../../domain/product-facts.js";
+import { inspectionClock } from "../../domain/inspection-schedule.js";
 import { isProjectArchived } from "../../domain/project.js";
 import type { CodriveCommand, Project, Task } from "../../domain/types.js";
 import { SlackProjectChannelError } from "../../domain/slack.js";
@@ -42,7 +44,7 @@ export interface HttpServerDependencies {
     ExecutionActivityBridge,
     "read" | "subscribe" | "isCurrent" | "recordHook"
   >;
-  settingsService: {
+  settingsService: Pick<SystemSettingsService, "readInspectionSchedule" | "updateInspectionSchedule"> & {
     read(): Promise<unknown>;
     update(input: RuntimeSettingsInput): Promise<unknown>;
     readProject(projectId: string): Promise<unknown>;
@@ -223,6 +225,41 @@ export function createHttpServer(
         await readMilestoneActivities(dependencies.store, [snapshot]),
         await readTaskProgress(dependencies.store, [snapshot]),
       );
+    },
+  );
+  server.get<{ Params: { projectId: string } }>(
+    "/api/projects/:projectId/inspection-schedule",
+    async (request, reply) => {
+      const { projectId } = request.params;
+      const root = await dependencies.store.repositoryPath(projectId);
+      if (!root) return reply.code(404).send({ error: "Project not found" });
+      const schedule = await dependencies.settingsService.readInspectionSchedule(projectId, root);
+      if (schedule) {
+        const today = inspectionClock(new Date()).date;
+        if ((await dependencies.store.readInspection(projectId, today)).report) schedule.lastStartedOn = today;
+      }
+      return { schedule };
+    },
+  );
+  server.put<{ Params: { projectId: string } }>(
+    "/api/projects/:projectId/inspection-schedule",
+    async (request, reply) => {
+      const { projectId } = request.params;
+      const entry = (await dependencies.store.listProjectSummaries()).find(item => item.project.id === projectId);
+      if (!entry) return reply.code(404).send({ error: "Project not found" });
+      if (isProjectArchived(entry.project) || entry.project.status === "cancelled") {
+        throw new WorkflowConflictError("项目已归档或取消，巡检计划只读。");
+      }
+      const root = entry.project.repositoryPath;
+      const input = z.object({
+        enabled: z.boolean(),
+        weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7)
+          .refine(days => new Set(days).size === days.length, "请勿重复选择星期。"),
+        time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+      }).strict().parse(request.body);
+      const today = inspectionClock(new Date()).date;
+      const { report } = await dependencies.store.readInspection(projectId, today);
+      return { schedule: await dependencies.settingsService.updateInspectionSchedule(projectId, root, input, report?.date) };
     },
   );
   server.get<{ Params: { projectId: string } }>(

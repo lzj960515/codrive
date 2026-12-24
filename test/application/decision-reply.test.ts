@@ -396,6 +396,8 @@ describe("replying to the current decision", () => {
         workflow: env.workflow,
         accessToken: "decision-test",
         settingsService: {
+          readInspectionSchedule: async () => null,
+          updateInspectionSchedule: async () => { throw new Error("Unexpected schedule change"); },
           read: async () => ({}),
           update: async () => ({}),
           readProject: async () => ({}),

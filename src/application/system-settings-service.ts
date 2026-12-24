@@ -1,3 +1,5 @@
+import type { InspectionSchedule } from "../domain/inspection-schedule.js";
+import { inspectionSkill } from "../infrastructure/inspection-skill.js";
 import { WorkflowConflictError } from "../domain/errors.js";
 import type { ModelRoutingSettings } from "../domain/types.js";
 import type { SlackConfigureInput, SlackProjectBinding } from "../domain/slack.js";
@@ -129,6 +131,28 @@ export class SystemSettingsService {
         },
       };
     });
+  }
+
+  async readInspectionSchedule(projectId: string, root: string) {
+    const saved = (await this.configStore.read()).inspectionSchedules?.[projectId];
+    if (saved) return saved;
+    if (!await inspectionSkill(root)) return null;
+    return { enabled: false, weekdays: [1, 2, 3, 4, 5], time: "09:00", lastStartedOn: null };
+  }
+
+  async updateInspectionSchedule(
+    projectId: string, root: string, input: Omit<InspectionSchedule, "lastStartedOn">, reportDate: string | undefined,
+  ) {
+    const available = await inspectionSkill(root);
+    const updated = await this.configStore.update(current => {
+      const previous = current.inspectionSchedules?.[projectId];
+      if (!available && (input.enabled || !previous)) {
+        throw new WorkflowConflictError("请先在项目中配置唯一的日常巡检技能。");
+      }
+      const schedule = { ...input, lastStartedOn: reportDate ?? previous?.lastStartedOn ?? null };
+      return { ...current, inspectionSchedules: { ...current.inspectionSchedules, [projectId]: schedule } };
+    });
+    return updated.inspectionSchedules![projectId]!;
   }
 
   async readProject(projectId: string) {

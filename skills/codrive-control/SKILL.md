@@ -99,7 +99,7 @@ Slack 内置 `/new` 在私信中开启新会话；频道的新根消息自然使
 node <skill-directory>/scripts/codrive-control.mjs reply-decision --json '{"scope":"task","id":"<task-id>","reportOpportunityId":"<current-opportunity-id>","message":"<用户答复>"}'
 ```
 
-问题身份由当前事实校验；普通补充消息继续原会话，旧问题的答复不能占用新问题。安装或配置 Slack 应用时读取 [Slack 接入与 Mac 运行](https://github.com/lzj960515/codrive/blob/main/docs/operations/slack.md)；同一说明随 Codrive 包保存在 `docs/operations/slack.md`。定时计划在 Codex 原生界面管理。
+问题身份由当前事实校验；普通补充消息继续原会话，旧问题的答复不能占用新问题。安装或配置 Slack 应用时读取 [Slack 接入与 Mac 运行](https://github.com/lzj960515/codrive/blob/main/docs/operations/slack.md)；同一说明随 Codrive 包保存在 `docs/operations/slack.md`。项目巡检在 Codrive 巡检页的「巡检计划」中管理。暂停巡检只停止以后启动的新巡检。其他 Codex 自动化仍在原生界面管理。
 
 ## 运行设置
 

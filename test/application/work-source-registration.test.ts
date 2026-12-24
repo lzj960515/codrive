@@ -50,6 +50,8 @@ describe("external work registration", () => {
       workflow,
       accessToken: "test-token",
       settingsService: {
+        readInspectionSchedule: async () => null,
+        updateInspectionSchedule: async () => { throw new Error("Unexpected schedule change"); },
         read: async () => ({}),
         update: async () => ({}),
         readProject: async () => ({}),

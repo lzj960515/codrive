@@ -19,7 +19,7 @@ Project-level Codex turns decide which backlog tasks should start from current p
 
 任务只调度 `work` 和 `review`。`Task.status` 记录流程，`TaskExecution.status` 记录执行进展。主会话从调查一直负责到完成。代码用 `needs_review` 送审，审查执行绑定最新 `work_completed` 活动。通过和退回都交回原主会话。合入、测试与发布在主会话按各自授权直接推进，完成时一次报告结果。同仓库可并发，实际操作前核对主线和部署版本。
 
-巡检看板从项目 `project.inspection_recorded` 事件读取日期、Markdown 和本次登记的任务 ID。每日各自登记，`inspection` 来源不带 Slack 回执。巡检任务先在主会话只读调查。无需处理时直接结束，修复要先请求决定并取得明确授权，随后在同一会话进入工作。独立审查通过后由主会话征询合入和发布意见。详见[巡检流程](./docs/architecture/milestones.md#巡检任务)。
+`InspectionScheduler` 按本机项目设置和上海时间启动项目的日常巡检技能。启停、星期和时间在巡检页单独设置，暂停巡检不影响已有任务。巡检看板从项目 `project.inspection_recorded` 事件读取日期、Markdown 和本次登记的任务 ID。每日各自登记，`inspection` 来源不带 Slack 回执。巡检任务先在主会话只读调查。无需处理时直接结束，修复要先请求决定并取得明确授权，随后在同一会话进入工作。独立审查通过后由主会话征询合入和发布意见。详见[巡检流程](./docs/architecture/milestones.md#巡检任务)。
 
 Each task's independent Review uses a persistent `[review] <task title>` conversation. During server startup, Codrive asks App Server once whether an enabled `code-review` Skill is available and retains that boolean in `CodexTaskDispatcher` for the process lifetime. Initial, resumed, and scheduled-resume Review turns explicitly load `$code-review` from that startup snapshot. A missing Skill or failed startup check keeps the ordinary `$codrive-task` Review path; later Skill changes take effect after Codrive restarts.
 

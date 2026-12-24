@@ -7,6 +7,7 @@ import { ExecutionActivityBridge } from "./application/execution-activity-bridge
 import { CodexPlanningExecutor } from "./application/codex-planning-executor.js";
 import { LifecycleRecorder } from "./application/lifecycle-recorder.js";
 import { ManagedHookRuntimeInspector } from "./application/managed-hook-runtime-inspector.js";
+import { InspectionScheduler } from "./application/inspection-scheduler.js";
 import { PackageVersionCheckScheduler } from "./application/package-version-check-scheduler.js";
 import { RecoveryManager } from "./application/recovery-manager.js";
 import { SystemSettingsService } from "./application/system-settings-service.js";
@@ -45,6 +46,7 @@ export class CodriveServer {
   private config: CodriveConfig | null = null;
   private log: CodriveLog | null = null;
   private updateRecoveryTimer: NodeJS.Timeout | null = null;
+  private inspections: InspectionScheduler | null = null;
   private versionChecks: PackageVersionCheckScheduler | null = null;
   private slack: SlackIntegration | null = null;
   private ready = false;
@@ -209,6 +211,10 @@ export class CodriveServer {
       this.ready = true;
       // 接入外部消息前，本机命令入口必须已可供会话中的 Skills 调用。
       await this.slack.start();
+      this.inspections = new InspectionScheduler(this.configStore, store, this.codex, error =>
+        this.log?.error("inspection", error instanceof Error ? error.message : String(error)),
+      );
+      this.inspections.start();
       const url = `http://${this.config.host}:${this.config.port}`;
       this.log.info(`Codrive is running at ${url}`);
       return {
@@ -228,6 +234,8 @@ export class CodriveServer {
 
   async stop(): Promise<void> {
     this.ready = false;
+    await this.inspections?.stop();
+    this.inspections = null;
     await this.slack?.stop();
     this.slack = null;
     if (this.updateRecoveryTimer) clearInterval(this.updateRecoveryTimer);

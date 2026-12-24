@@ -39,8 +39,12 @@
 .ir-date-trigger svg:first-child { color: var(--ir-accent); }
 .ir-date-trigger svg:last-child { width: 14px; color: var(--ir-dim); }
 .ir-totals { color: var(--ir-dim); font-size: 13px; padding-left: 18px; border-left: 1px solid var(--ir-line); }
-.ir-toolbar .ir-report-link { font-size: 13px; font-weight: 550; margin-left: auto; padding: 7px 12px; color: var(--ir-accent); border-color: #d3e1db; }
-.ir-report-link[aria-pressed=true], .ir-toolbar button:enabled:hover, .ir-links :is(a,button):hover { background: var(--ir-hover); }
+.ir-actions { display: flex; align-items: center; gap: 8px; }
+.ir-no-report { height: 100%; flex-direction: column; }
+.ir-no-report .ir-actions { flex-wrap: wrap; justify-content: center; margin-top: 8px; }
+.ir-toolbar .ir-actions { margin-left: auto; }
+.ir-toolbar .ir-report-link { font-size: 13px; font-weight: 550; padding: 7px 12px; color: var(--ir-accent); border-color: #d3e1db; }
+.ir-report-link[aria-pressed=true], .ir-toolbar button:not(dialog *):enabled:hover, .ir-links :is(a,button):hover { background: var(--ir-hover); }
 .ir-panels { display: flex; flex: 1; min-height: 0; }
 .ir-inbox { flex: none; width: clamp(306px,31%,390px); background: #fbfcfb; border-right: 1px solid var(--ir-line); display: flex; flex-direction: column; }
 .ir-filters { flex: none; gap: 4px; padding: 14px 12px; justify-content: space-between; }
@@ -163,16 +167,15 @@
   .ir-filters button { padding-inline: 7px; }
 }
 
-.inspection .scope-trigger {
+.inspection .scope-trigger,.inspection .plan-trigger {
   font-size: 13px; font-weight: 550; padding: 6px 10px; color: var(--ir-accent);
   border-color: #d3e1db; white-space: nowrap; text-decoration: none;
 }
-.ir-toolbar :not(.ir-report-link) + .scope-trigger { margin-left: auto; }
-.ir-toolbar .ir-report-link + .scope-trigger { margin-left: -10px; }
-.scope-trigger b,.scope-dialog nav b {
+.plan-trigger b,.scope-trigger b,.scope-dialog nav b {
   border-radius: 5px; color: var(--ir-accent); background: var(--ir-tint);
   font-size: 12px; padding: 1px 6px; font-weight: 600;
 }
+.plan-trigger[data-active=false] b { background: #f9edd5; color: #885719; }
 .scope-dialog {
   width: min(760px, 94vw); height: min(690px, 91dvh); max-height: 94dvh;
   border: 0; border-radius: 18px; color: var(--ir-ink); padding: 0;
@@ -212,16 +215,42 @@
 .scope-dialog .scope-save:enabled:hover { background: #074c3d; }
 .scope-dialog [role=alert] { padding: 4px 20px; font-size: 13px; }
 @container (max-width: 760px) {
-  .ir-toolbar .ir-report-link + .scope-trigger { margin-left: 0; }
-  .ir-toolbar .scope-trigger { padding: 7px; gap: 4px; }
+  .ir-toolbar .scope-trigger,.ir-toolbar .plan-trigger { padding: 7px; gap: 4px; }
   .ir-toolbar .scope-trigger span { display: none; }
+}
+@container (max-width: 550px) {
+  .ir-toolbar:has(.plan-trigger) { flex-wrap: wrap; row-gap: 8px; }
+  .ir-toolbar:has(.plan-trigger) .ir-actions { width: 100%; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
+  .ir-toolbar:has(.plan-trigger) .ir-report-link { margin-right: auto; }
+  .ir-toolbar:has(.plan-trigger) .scope-trigger span { display: inline; }
 }
 @container (max-width: 440px) {
   .ir-toolbar .ir-report-link svg,.ir-toolbar .scope-trigger b { display: none; }
   .ir-toolbar .ir-report-link { white-space: nowrap; }
   .ir-date button { min-width: 24px; }
 }
+.plan-dialog { width: min(496px, 94vw); height: fit-content; }
+.plan-dialog h2 { margin: 0; }
+.plan-body { display: grid; gap: 22px; padding: 20px 24px; overflow-y: auto; }
+.plan-status,.plan-time { display: flex; align-items: center; gap: 10px; }
+.plan-status button { flex: none; margin-left: auto; border-color: #ccdcd5; color: var(--ir-accent); }
+.plan-body p { margin-top: 4px; line-height: 1.6; }
+.plan-body strong { font-weight: 600; }
+.plan-days { display: grid; gap: 6px; grid-template-columns: repeat(7, minmax(0, 1fr)); margin-top: 9px; }
+.plan-days button { padding: 9px 0; font-size: 13px; border-color: var(--ir-line); }
+.plan-days button[aria-pressed=true] { background: var(--ir-accent); color: white; border-color: var(--ir-accent); font-weight: 550; }
+.plan-days button[aria-pressed=true]:enabled:hover { background: #074c3d; }
+.plan-dialog .plan-time:hover { background: transparent; }
+.plan-time span { color: var(--ir-dim); font-size: 13px; }
+.plan-time input { margin-left: auto; font: inherit; color: inherit; background: white; border: 1px solid #ccdcd5; padding: 7px 10px; border-radius: 8px; }
+.plan-preview { color: var(--ir-accent); border-radius: 10px; background: var(--ir-tint); padding: 12px 16px; }
+.plan-preview p:only-child { margin: 0; }
 @media (max-width: 650px) {
+  .plan-body { padding: 16px; gap: 18px; }
+  .plan-status button { padding-inline: 8px; }
+  .plan-time input { font-size: 16px; }
+  .plan-days { gap: 4px; }
+  .plan-dialog footer span { font-size: 12px; }
   .scope-body { flex-direction: column; }
   .scope-body nav { display: none; }
   .scope-body select { display: block; margin: 12px 16px 2px; padding: 9px; border: 1px solid var(--ir-line); border-radius: 9px; color: var(--ir-accent); background: white; font-size: 16px; }

@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { ScopePicker } from "./inspection-scope";
+import { SchedulePicker } from "./inspection-schedule";
 import { api, Decision, Markdown, QueuedReply } from "./shared";
 import * as Popover from "@radix-ui/react-popover";
 import { DayPicker } from "react-day-picker";
@@ -313,12 +314,18 @@ export default function Inspections(view: ViewProps) {
         </div>
       )
     );
+  const settings = (
+    <>
+      <ScopePicker projectId={snapshot.project.id} />
+      <SchedulePicker project={snapshot.project} />
+    </>
+  );
   if (!data.dates.length)
     return (
-      <div className="ir-empty">
+      <div className="ir-empty ir-no-report">
         <Inbox />
         暂无巡检报告
-        <ScopePicker projectId={snapshot.project.id} />
+        <div className="ir-actions">{settings}</div>
       </div>
     );
   const day = report?.date ?? data.dates[0]!;
@@ -347,17 +354,19 @@ export default function Inspections(view: ViewProps) {
         )}
         <Calendar dates={data.dates} date={day} pick={pick} />
         <span className="ir-totals">{rows.length} 项发现</span>
-        {rows.length > 0 && (
-          <button
-            className="ir-report-link"
-            aria-pressed={reportOpen}
-            onClick={() => setReportOpen(!reportOpen)}
-          >
-            <FileText />
-            {reportOpen ? "返回任务" : "巡检日报"}
-          </button>
-        )}
-        <ScopePicker projectId={snapshot.project.id} />
+        <div className="ir-actions">
+          {rows.length > 0 && (
+            <button
+              className="ir-report-link"
+              aria-pressed={reportOpen}
+              onClick={() => setReportOpen(!reportOpen)}
+            >
+              <FileText />
+              {reportOpen ? "返回任务" : "巡检日报"}
+            </button>
+          )}
+          {settings}
+        </div>
       </div>
       {warning}
       {!report ? (
