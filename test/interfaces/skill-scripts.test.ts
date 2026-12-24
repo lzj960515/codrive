@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AddressInfo } from "node:net";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkflowEngine } from "../../src/application/workflow-engine.js";
 import type { Milestone } from "../../src/domain/milestone.js";
@@ -26,6 +26,8 @@ interface CommandSuccess<T> {
 describe("bundled Skill scripts", () => {
   let stateDirectory: string;
   let store: ProjectStore;
+  let workflow: WorkflowEngine;
+  let dispatcher: RecordingTaskDispatcher;
   let server: ReturnType<typeof createHttpServer>;
   let runtimeSettings: {
     maxConcurrentTasks: number;
@@ -42,9 +44,10 @@ describe("bundled Skill scripts", () => {
       },
     };
     store = new ProjectStore(stateDirectory);
-    const workflow = new WorkflowEngine(
+    dispatcher = new RecordingTaskDispatcher();
+    workflow = new WorkflowEngine(
       store,
-      new RecordingTaskDispatcher(),
+      dispatcher,
       {
         maxConcurrentTasks: 2,
         models: {
@@ -111,6 +114,108 @@ describe("bundled Skill scripts", () => {
     await writeFile(filePath, content, "utf8");
     return taskDocumentPath;
   }
+
+  async function desktopInspection() {
+    const { tasks } = await workflow.registerProject({
+      name: "桌面任务", repositoryPath: stateDirectory, defaultBranch: "main", productDocument: "# 测试",
+      tasks: [{ title: "竞品监控", description: "跟踪改名", acceptanceCriteria: [],
+        source: { kind: "inspection", requestId: "2026-12-24" } }],
+    });
+    const id = tasks[0]!.id;
+    const current = async () => (await store.findTask(id))!.task.currentExecution!;
+    const original = await current();
+    const threadId = original.threadId!;
+    await workflow.completeTurn(id, original.attemptId, original.turnId!, "是否修复？");
+    const attach = dispatcher.attachConversation.bind(dispatcher);
+    dispatcher.attachConversation = async request =>
+      request.task.requestedAction === "work" ? { threadId, disposition: "conversation_active" } : attach(request);
+    return { id, current, threadId };
+  }
+
+  it("桌面送审后由 Codrive 独立审查，原会话接收退回、重新送审、接收通过", async () => {
+    const { id, current, threadId } = await desktopInspection();
+    for (const outcome of ["changes_requested", "approved"] as const) {
+      const { attemptId, reportOpportunityId } = await current();
+      const sending = runSkillProcess("codrive-task", ["report", id, "--json", JSON.stringify({
+        attemptId, reportOpportunityId, outcome: "needs_review", summary: "已提交",
+        workspacePath: stateDirectory, candidateCommit: "sha-" + outcome,
+      })], threadId);
+      await vi.waitFor(async () => expect(await current()).toMatchObject({ action: "review", status: "running" }), { timeout: 5000 });
+      const review = await current();
+      expect(review.threadId).not.toBe(threadId);
+      await workflow.submitReport({
+        taskId: id, attemptId: review.attemptId, reportOpportunityId: review.reportOpportunityId,
+        outcome, summary: "独立审查", ...(outcome === "approved" ? { reviewedMainCommit: "main" } : { findings: ["需更新用量"] }),
+      });
+      await workflow.completeTurn(id, review.attemptId, review.turnId!);
+      const response = JSON.parse(await sending);
+      expect(response).toMatchObject({ ok: true, reportOpportunityId, review: { outcome, summary: "独立审查" } });
+      expect(response.review.workActivityId).toBe(response.activityId);
+      expect(response.result.currentExecution).toMatchObject({ action: "work", status: "awaiting_report", threadId });
+      if (outcome === "changes_requested") expect(response.review.evidence.findings).toEqual(["需更新用量"]);
+      const next = await current();
+      expect(next).toMatchObject({ action: "work", threadId, status: "awaiting_report" });
+      const before = dispatcher.started.length;
+      await workflow.recoverTask(id, next.attemptId);
+      expect(dispatcher.started).toHaveLength(before);
+      expect(dispatcher.reminders).toHaveLength(0);
+    }
+    const { attemptId, reportOpportunityId } = await current();
+    const result = await workflow.submitReport({ taskId: id, attemptId, reportOpportunityId,
+      outcome: "needs_input", summary: "复审通过", question: "是否合入？" });
+    expect(result.status).toBe("waiting_for_input");
+  });
+
+  it("桌面送审命令中断后只允许原会话接收本轮结论一次，退回的候选仍须复审", async () => {
+    const { id, current, threadId } = await desktopInspection();
+    const { attemptId, reportOpportunityId } = await current();
+    const submitted = await workflow.submitReport({
+      taskId: id, attemptId, reportOpportunityId, outcome: "needs_review", summary: "提交候选",
+      workspacePath: stateDirectory, candidateCommit: "sha",
+    });
+    const workActivityId = submitted.workActivityId!;
+    const reviewer = await current();
+    await workflow.submitReport({
+      taskId: id, attemptId: reviewer.attemptId, reportOpportunityId: reviewer.reportOpportunityId,
+      outcome: "changes_requested", summary: "用量统计遗漏", findings: ["缺少月度峰值"],
+    });
+    await workflow.completeTurn(id, reviewer.attemptId, reviewer.turnId!);
+    const pending = await current();
+    const receive = {
+      action: "receive_review" as const, taskId: id, threadId, workActivityId, attemptId: pending.attemptId,
+    };
+    const args = ["wait-review", id, workActivityId];
+    await expect(runSkillProcess("codrive-task", args, reviewer.threadId)).rejects.toThrow(/原会话/);
+    for (const stale of [{ workActivityId: "old" }, { attemptId }, { threadId: reviewer.threadId! }]) {
+      await expect(workflow.execute({ type: "task.control", payload: { ...receive, ...stale } })).rejects.toThrow(/接手/);
+    }
+    expect(await current()).toEqual(pending);
+    const accepted = JSON.parse(await runSkillProcess("codrive-task", args, threadId));
+    expect(accepted.review.evidence.findings).toEqual(["缺少月度峰值"]);
+    await expect(workflow.execute({ type: "task.control", payload: receive })).rejects.toThrow(/接手/);
+    await expect(workflow.submitReport({
+      taskId: id, attemptId: pending.attemptId, reportOpportunityId: pending.reportOpportunityId,
+      outcome: "completed", summary: "完成", mergedCommit: "merged",
+    })).rejects.toThrow(/独立审查/);
+  });
+
+  it("服务托管回合立即返回送审回执，回合结束后才调度审查", async () => {
+    const { tasks } = await workflow.registerProject({
+      name: "看板任务", repositoryPath: stateDirectory, defaultBranch: "main", productDocument: "# 测试",
+      tasks: [{ title: "确认修复", description: "修正用量", acceptanceCriteria: [],
+        source: { kind: "inspection", requestId: "2026-12-24" } }],
+    });
+    const id = tasks[0]!.id;
+    const active = (await store.findTask(id))!.task.currentExecution!;
+    const response = JSON.parse(await runSkillProcess("codrive-task", ["report", id, "--json", JSON.stringify({
+      attemptId: active.attemptId, reportOpportunityId: active.reportOpportunityId, outcome: "needs_review", summary: "送审",
+    })], active.threadId));
+    expect(response.ok).toBe(true);
+    expect(response.review).toBeUndefined();
+    expect((await store.findTask(id))!.task.requestedAction).toBe("work");
+    await workflow.completeTurn(id, active.attemptId, active.turnId!);
+    expect((await store.findTask(id))!.task.requestedAction).toBe("review");
+  });
 
   it("archives, lists, and restores a project through codrive-control", async () => {
     const created = await store.createProject({
@@ -606,11 +711,12 @@ describe("bundled Skill scripts", () => {
   function runSkillProcess(
     skill: string,
     args: string[],
+    threadId?: string,
   ): Promise<string> {
     const script = resolve("skills", skill, "scripts", `${skill}.mjs`);
     return new Promise((resolveOutput, reject) => {
       const child = spawn(process.execPath, [script, ...args], {
-        env: { ...process.env, CODEDRIVE_HOME: stateDirectory },
+        env: { ...process.env, CODEDRIVE_HOME: stateDirectory, CODEX_THREAD_ID: threadId },
         stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";

@@ -306,6 +306,8 @@ export class WorkflowEngine {
         return this.updateTaskDefinition(command.payload);
       case "task.control":
         switch (command.payload.action) {
+          case "receive_review":
+            return this.receiveReview(command.payload);
           case "retry":
             return this.retryTask(command.payload.taskId);
           case "continue":
@@ -1029,7 +1031,7 @@ export class WorkflowEngine {
       if (
         execution.status === "retry_scheduled" ||
         (execution.status === "pending" && !execution.turnId) ||
-        (execution.status === "awaiting_report" && execution.turnCompletedAt)
+        (execution.status === "awaiting_report" && (execution.turnCompletedAt || !execution.turnId))
       ) {
         await this.store.saveTask(projectId, {
           ...task,
@@ -1791,7 +1793,8 @@ export class WorkflowEngine {
       occurredAt: this.now(),
     });
     // 原会话直接报告时，Codrive 尚未启动回合，后面不会再有 turn/completed。
-    const desktopReport = execution.status === "pending" && execution.threadId && !execution.turnId;
+    const desktopReport = (execution.status === "pending" || execution.status === "awaiting_report") &&
+      execution.threadId && !execution.turnId;
     const task: Task = {
       ...found.task,
       currentExecution: {
@@ -1969,6 +1972,36 @@ export class WorkflowEngine {
     });
   }
 
+  /** 桌面仍持有送审会话时，让该回合直接接收独立审查结论。 */
+  private receiveReview(input: { taskId: string; attemptId: string; workActivityId: string; threadId: string }) {
+    return this.enqueue(async () => {
+      const { project, task } = await this.requireTask(input.taskId);
+      const execution = task.currentExecution;
+      if (task.status !== "working" || task.requestedAction !== "work" ||
+          task.workActivityId !== input.workActivityId || execution?.action !== "work" ||
+          execution.attemptId !== input.attemptId || execution.threadId !== input.threadId ||
+          execution.status !== "pending" || execution.turnId || execution.reportReminderCount ||
+          execution.submittedActivityId || !(await this.taskCanContinue(project, task))) {
+        throw new WorkflowConflictError("当前任务已变化或已由其他回合接手，请重新读取任务。");
+      }
+      const activities = await this.store.listTaskActivities(project.id, task.id);
+      const work = activities.find(a => a.id === input.workActivityId && a.type === "work_completed");
+      const review = activities.at(-1);
+      if (work?.threadId !== input.threadId || review?.workActivityId !== work.id ||
+          !review.threadId || review.threadId === input.threadId ||
+          (review.type !== "review_approved" && review.type !== "review_changes_requested")) {
+        throw new WorkflowConflictError("请在送审的原会话接收本次独立审查结论。");
+      }
+      const resumed: Task = {
+        ...task,
+        currentExecution: { ...execution, status: "awaiting_report", leaseExpiresAt: this.leaseExpiration() },
+        updatedAt: this.now(),
+      };
+      await this.store.saveTask(project.id, resumed);
+      return { task: resumed, review };
+    });
+  }
+
   retryTask(taskId: string): Promise<Task> {
     return this.enqueue(async () => {
       const found = await this.requireTask(taskId);
@@ -2124,7 +2157,7 @@ export class WorkflowEngine {
         (execution.turnCompletedAt || !execution.turnId)
       ) {
         // 桌面端接手后没有本服务可观察的 turn，在现有租约内等原会话汇报。
-        if (!execution.turnId && execution.turnCompletedAt && execution.leaseExpiresAt &&
+        if (!execution.turnId && (execution.turnCompletedAt || !execution.reportReminderCount) && execution.leaseExpiresAt &&
             Date.parse(execution.leaseExpiresAt) > Date.parse(this.now())) {
           return found.task;
         }
