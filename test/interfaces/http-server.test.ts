@@ -2336,6 +2336,30 @@ describe("HTTP API", () => {
     }
   });
 
+  it("同一工作阶段区分原会话尚未接通、桌面接手和实际运行", async () => {
+    const { project, tasks } = await store.createProject({
+      name: "workspace", repositoryPath: "/workspace", defaultBranch: "main", productDocument: "# Test\n",
+      tasks: [{ title: "发布", description: "线上验证", acceptanceCriteria: [] }],
+    });
+    const task = tasks[0]!;
+    for (const [status, displayStatus] of [
+      ["pending", "waiting_for_conversation"], ["awaiting_report", "awaiting_report"], ["running", "working"],
+    ] as const) {
+      await store.saveTask(project.id, {
+        ...task, status: "working", requestedAction: "work",
+        currentExecution: {
+          action: "work", status, threadId: "original", attemptId: "attempt", reportOpportunityId: "op",
+          startedAt: task.createdAt, modelRouting: testModelRouting(),
+          ...(status === "running" ? { turnId: "turn" } : {}),
+          ...(status === "awaiting_report" ? { turnCompletedAt: task.createdAt } : {}),
+        },
+      });
+      const read = async (url: string) => (await server.inject({ url, headers: { "x-codrive-token": "secret" } })).json();
+      expect((await read("/api/board/projects/" + project.id)).tasks[0].displayStatus).toBe(displayStatus);
+      expect((await read("/api/tasks/" + task.id)).task.displayStatus).toBe(displayStatus);
+    }
+  });
+
   it("shows an integrate candidate waiting for the repository lease", async () => {
     const leaseOwner = await store.createProject({
       name: "Influencer migration I2.2",

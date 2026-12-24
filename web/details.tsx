@@ -600,7 +600,11 @@ function TaskBody({
               </Thread>
             )}
           </div>
-          {["pending", "running", "awaiting_report"].includes(execution.status) && (
+          {task.displayStatus === "waiting_for_conversation" ? (
+            <div className="detail-live">Codrive 还没启动本轮，会自动重试连接原会话。</div>
+          ) : task.displayStatus === "awaiting_report" ? (
+            <div className="detail-live">原会话已接手，Codrive 正在等它汇报结果。</div>
+          ) : ["pending", "running", "awaiting_report"].includes(execution.status) && (
             <div className="detail-live" role="status" aria-live="polite">
               <span>{activity?.label ?? "等待下一条活动信号"}</span>
               {activity && <time dateTime={activity.occurredAt}>{formatTime(activity.occurredAt)}</time>}

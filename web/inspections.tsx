@@ -123,7 +123,8 @@ function Calendar({ dates, date, pick }: { dates: string[]; date: string; pick: 
 
 function state(task: Task, label: ViewProps["label"]) {
   if (task.status === "waiting_for_input") return { name: "待你决定", kind: "waiting", icon: CircleHelp };
-  if (task.executionStatus === "queued_reply") return { name: label(task.displayStatus), kind: "active", icon: Clock3 };
+  if (["queued_reply", "waiting_for_conversation", "awaiting_report"].includes(task.displayStatus))
+    return { name: label(task.displayStatus), kind: "active", icon: Clock3 };
   if (task.noAction) return { name: "无需处理", kind: "quiet", icon: CircleMinus };
   if (task.scheduledResume) return { name: "等待复查", kind: "active", icon: Clock3 };
   if (task.status === "blocked") return { name: "执行受阻", kind: "blocked", icon: TriangleAlert };

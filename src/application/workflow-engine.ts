@@ -68,6 +68,7 @@ import type {
 } from "../domain/types.js";
 import {
   applyTaskReport,
+  continuesWorkInCurrentTurn,
   startTaskExecution,
   statusForTaskAction,
   taskCanBeCancelled,
@@ -1874,7 +1875,7 @@ export class WorkflowEngine {
     });
 
     if (
-      report.outcome === "repair_authorized" ||
+      continuesWorkInCurrentTurn(task, report) ||
       task.currentExecution!.turnCompletedAt ||
       execution.status === "waiting_for_input"
     ) {
@@ -3667,7 +3668,7 @@ export class WorkflowEngine {
       this.now(),
       reportSubmittedAt,
     );
-    if (report.outcome === "repair_authorized") {
+    if (continuesWorkInCurrentTurn(task, report)) {
       completed = this.continueInCurrentConversation(completed);
     } else if (completed.currentExecution?.status === "waiting_for_input") {
       completed = this.rotateReportOpportunity(completed);

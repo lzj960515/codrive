@@ -53,6 +53,7 @@ const statusLabels: Record<string, string> = {
   integrating: "合入中",
   done: "已完成",
   waiting_for_integration: "等待合入",
+  waiting_for_conversation: "等待会话接通",
   queued_reply: "回复已排队",
   running: "自动推进",
   paused: "已暂停",

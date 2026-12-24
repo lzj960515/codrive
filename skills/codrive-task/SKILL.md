@@ -105,7 +105,7 @@ node <skill-directory>/scripts/codrive-task.mjs project-context <project-id>
 
 ## 工作 `work`
 
-`work` 负责授权范围内的实现、处理 Review finding、发布、迁移、验证及合入后的后续工作。巡检任务先读取对应的 `repair_authorized` 活动，按用户明确同意的范围处理。普通任务按原任务授权推进。先从活动末尾确认本轮来源：存在最近的 `review_changes_requested` 或 `integration_work_required` 时，独立判断每条 finding 或后续工作依据；成立的问题完成修改，不适用的问题形成有证据的回复，需要新产品语义的问题汇报 `needs_input`。
+`work` 负责授权范围内的实现、处理 Review finding、发布、迁移、验证及合入后的后续工作。巡检修复核对 `repair_authorized`，合入后的工作核对 `integration_work_required` 与用户对当前操作的授权。普通任务按原任务授权推进。先从活动末尾确认本轮来源：存在最近的 `review_changes_requested` 或 `integration_work_required` 时，独立判断每条 finding 或后续工作依据；成立的问题完成修改，不适用的问题形成有证据的回复，需要新产品语义的问题汇报 `needs_input`。
 
 - 需要修改仓库时，按“连续任务工作区”定位或创建隔离工作树，让 `.worktrees/` 进入仓库自己的 `.git/info/exclude`，理解并整理已有现场，完成实现、验证和提交。汇报 `completed` 时提供 `workspacePath`、`baseCommit`、`candidateCommit` 和测试摘要。
 - 不修改仓库的发布、迁移或验证工作直接在受支持的目标边界执行并收集证据。汇报 `completed` 时提供实际验证摘要，不提交空 SHA 或虚构工作树。
@@ -127,7 +127,9 @@ node <skill-directory>/scripts/codrive-task.mjs project-context <project-id>
 
 - MR 仍开放且缺少合入授权时，按「巡检直接在原对话里商量」询问，写明修复结果、验证、风险、MR 链接及合入影响。若合入会自动发布生产，须在触发前取得相应授权。
 - 已从外部合入时，核实合入提交和环境状态，跳过合入操作。已关闭且未合入时核实关闭原因，用户已决定停止则按取消流程收尾，仍有待处理事项时报告当前事实和真正待决的问题。用实际结果或更新后的决定替换过期的合入请求，勿再次发起原合入操作。
-- 合入后运行集成测试。若用户明确要求到此结束，报 `completed` 写清生产状态。若还需决定是否发布，测试通过后按「巡检直接在原对话里商量」询问，在原会话说明验证结果和发布影响。用户已明确授权发布时，在 `work_required` 中记录授权范围和合入证据，交给后续 `work` 发布和线上回归。已同时同意合入和发布时，沿用该授权。
+- 合入后运行集成测试。若用户明确要求到此结束，报 `completed` 写清生产状态。若还需决定是否发布，测试通过后按「巡检直接在原对话里商量」询问，在原会话说明验证结果和发布影响。用户已明确授权发布时，在 `work_required` 中记录授权范围和合入证据。
+
+**巡检的 `work_required` 成功后，在当前回合继续。** 立即回读 context，确认同一 `attemptId` 已进入 `work`，使用新的 `reportOpportunityId` 执行后续工作。发布前核对授权覆盖的提交、线上版本和在跑的流水线，避免重复发布或带入其他改动。按项目流程执行发布、跟踪部署并做线上回归，取得结果后报 `completed` 交独立审查。需要补充决定时，按 `work` 规则显式报 `needs_input`。仅登记授权时，继续工作，勿以“已登记”结束回合。
 
 任务 JSON 中 `currentExecution.status` 为 `queued_reply` 时，看板已经收下答复，仍在等候调度。让 Codrive 自动把答复送回原会话，排队期间不要修改 Git、重复申请接手或催用户再次确认。收到答复后，按当时提问的范围核对最新 MR 和测试结果，区分追问与授权。
 
@@ -144,7 +146,7 @@ node <skill-directory>/scripts/codrive-task.mjs resume-integration <task-id> --j
 - 有候选时，检查主分支和人工改动，安全同步候选并自主解决可以判断的冲突，运行受影响测试。同步未改变候选语义时完成合入。仍在等待用户决定时保留工作树和分支。合入阶段结束前清理任务工作树和临时分支，用 `git worktree list` 与 `git branch --list` 确认清理结果。
 - 无候选时不执行 Git 合入或清理，只核实已经 Review 通过的业务结果。
 - 本轮结果已经满足整个任务时汇报 `completed`；有候选时同时提供 `mergedCommit`，无候选时提供实际核实证据。
-- 本轮已经合入或核实，但任务仍有发布、迁移、验证或代码工作时汇报 `work_required`，在 `summary` 中写清下一轮工作；本轮有候选时同时提供 `mergedCommit`。目标包含上线时，后续 `work` 使用项目既有发布 Skill、脚本或 CI，取得发布和线上业务核实证据后才完成整个任务。
+- 本轮已经合入或核实，但任务仍有发布、迁移、验证或代码工作时汇报 `work_required`，在 `summary` 中写清后续工作；本轮有候选时同时提供 `mergedCommit`。目标包含上线时，后续 `work` 使用项目既有发布 Skill、脚本或 CI，取得发布和线上业务核实证据后才完成整个任务。
 - 同步或冲突解决产生新的代码候选时，先不合入，汇报 `needs_review`，并提供 `workspacePath`、`baseCommit`、`candidateCommit` 和测试证据。该报告会形成新的 `work_completed` 活动并重新进入独立 Review。
 - 需要新的产品决策、外部凭据或权限时按本轮征询方式询问，保留所有现有内容。
 
@@ -164,7 +166,7 @@ node <skill-directory>/scripts/codrive-task.mjs report <task-id> --json '<report
 node <skill-directory>/scripts/codrive-task.mjs project-report <project-id> --json '<report-json>'
 ```
 
-脚本在 Codrive 接受报告后输出 `ok: true`。任务报告同时回读刚写入的不可变活动并返回非空 `activityId` 和本次 `reportOpportunityId`；项目报告返回 `attemptId` 和 `outcome`。以进程退出码 `0`、`ok: true` 及对应回执字段作为提交成功依据。除 `repair_authorized` 继续工作外，成功后结束当前回合。HTTP、JSON、执行身份或回执验证失败时，脚本以非零状态退出并输出错误。
+脚本在 Codrive 接受报告后输出 `ok: true`。任务报告同时回读刚写入的不可变活动并返回非空 `activityId` 和本次 `reportOpportunityId`；项目报告返回 `attemptId` 和 `outcome`。以进程退出码 `0`、`ok: true` 及对应回执字段作为提交成功依据。`repair_authorized` 和巡检的 `work_required` 是同回合阶段切换，按上文立即继续。其他报告成功后结束当前回合。HTTP、JSON、执行身份或回执验证失败时，脚本以非零状态退出并输出错误。
 
 每份工具报告包含刚刚读取的 `context` 返回的 `attemptId` 和非空 `reportOpportunityId`，以及当前阶段允许的 `outcome` 和简明 `summary`。直接原样使用这两个执行身份，不从 turn、活动或历史 context 推导。缺少任一身份时停止提交并重新读取 context。Codrive 将每个报告机会的首次成功报告追加为一条不可变活动；同一机会的完全相同报告幂等返回，不追加活动。各阶段同时提供后续流程依赖的事实：
 
@@ -231,4 +233,4 @@ node <skill-directory>/scripts/codrive-task.mjs project-report <project-id> --js
 }
 ```
 
-先完成当前阶段操作，再汇报结果。`repair_authorized` 成功后立即按新阶段继续。巡检结果与决定由看板展示，不发 Slack。其他已绑定回复位置的任务由服务送达通知。脚本拒绝报告时，先重新读取 context，确认当前阶段和报告机会后再修正。发生无法继续的确定问题时使用 `blocked`。
+先完成当前阶段操作，再汇报结果。巡检结果与决定由看板展示，不发 Slack。其他已绑定回复位置的任务由服务送达通知。脚本拒绝报告时，先重新读取 context，确认当前阶段和报告机会后再修正。发生无法继续的确定问题时使用 `blocked`。

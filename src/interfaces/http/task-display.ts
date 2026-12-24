@@ -1,6 +1,15 @@
 import type { Task } from "../../domain/types.js";
 
 export function createTaskDisplay(waits: ReadonlyMap<string, Task>, task: Task) {
+  const execution = task.currentExecution;
+  if (execution?.threadId && !execution.turnId) {
+    if (execution.status === "pending") {
+      return { displayStatus: "waiting_for_conversation", integrationWait: null };
+    }
+    if (execution.status === "awaiting_report") {
+      return { displayStatus: "awaiting_report", integrationWait: null };
+    }
+  }
   const queued = task.currentExecution?.status === "queued_reply";
   const holder = task.status === "integrating" && task.requestedAction === "integrate" &&
     (!task.currentExecution || queued) ? waits.get(task.id) : undefined;

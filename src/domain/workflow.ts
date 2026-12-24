@@ -68,6 +68,14 @@ export function startTaskExecution(
   return nextTask;
 }
 
+/** 巡检在原回合接着工作。旧回合已结束后补结算的报告仍由调度器派发。 */
+export function continuesWorkInCurrentTurn(task: Task, report: TaskReport): boolean {
+  if (report.outcome === "repair_authorized") return true;
+  const execution = task.currentExecution;
+  return task.source?.kind === "inspection" && report.outcome === "work_required" &&
+    Boolean(execution?.threadId) && !(execution?.turnId && execution.turnCompletedAt);
+}
+
 export function applyTaskReport(
   task: Task,
   report: TaskReport,
@@ -83,13 +91,14 @@ export function applyTaskReport(
     return suspendTaskForScheduledResume(task, report, now);
   }
   const transition = transitionForReport(execution.action, report.outcome);
-  if (report.outcome === "repair_authorized") {
-    // 用户在当前对话授权后直接继续，另开回合会与仍在执行的桌面端争用线程。
+  if (continuesWorkInCurrentTurn(task, report)) {
+    // 旧候选保留在任务和合入活动上，后续工作产生自己的审查证据。
+    const { workActivityId: _previousWork, ...continuing } = execution;
     return {
       ...task,
       status: transition.status,
       requestedAction: transition.action,
-      currentExecution: { ...execution, action: "work" },
+      currentExecution: { ...continuing, action: "work" },
       updatedAt: now,
     };
   }

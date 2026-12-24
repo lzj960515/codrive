@@ -333,6 +333,61 @@ describe("巡检任务", () => {
     });
   });
 
+  it.each(["桌面", "看板"])("巡检从%s同意发布后在当前回合执行，发布结果单独送审", async (source) => {
+    const { first, second, projectId } = await startInspection();
+    await finishTaskExecution(second, { outcome: "no_action", summary: "无需处理" });
+    await finishTaskExecution(first, { outcome: "needs_input", summary: "确认问题", question: "修复吗？" });
+    await workflow.submitReport({ ...await identity(first), outcome: "repair_authorized", summary: "同意修复" });
+    await workflow.submitReport({
+      ...await identity(first), outcome: "completed", summary: "已修复",
+      workspacePath: "/workspace/game/.worktrees/fix", candidateCommit: "candidate",
+    });
+    await finishTaskExecution(first, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
+    const waiting = await finishTaskExecution(first, {
+      outcome: "needs_input", summary: "已合入并验证", question: "发布吗？",
+    });
+    const threadId = waiting.currentExecution!.threadId!;
+    const target = await identity(first);
+    if (source === "桌面") {
+      await workflow.execute({ type: "task.control", payload: { ...target, threadId, action: "resume_integration" } });
+    } else {
+      await workflow.replyToDecision({
+        scope: "task", id: first, reportOpportunityId: target.reportOpportunityId, message: "可以",
+      });
+    }
+    const before = (await store.findTask(first))!.task.currentExecution!;
+    const opened = taskDispatcher.opened.length;
+    const integration = await identity(first);
+    const followUp = { ...integration, outcome: "work_required" as const, summary: "已授权发布" };
+    await expect(workflow.submitReport(followUp)).rejects.toThrow(/mergedCommit/);
+    const work = await workflow.submitReport({ ...followUp, mergedCommit: "merged" });
+    expect(work).toMatchObject({
+      requestedAction: "work", status: "working", workActivityId: waiting.workActivityId,
+      currentExecution: { attemptId: before.attemptId, threadId, action: "work", status: before.status },
+    });
+    expect(work.currentExecution!.turnId).toBe(before.turnId);
+    expect(work.currentExecution!.workActivityId).toBeUndefined();
+    expect(work.currentExecution!.reportOpportunityId).not.toBe(integration.reportOpportunityId);
+    await workflow.reconcile();
+    expect(taskDispatcher.opened).toHaveLength(opened);
+    const result = { outcome: "completed" as const, summary: "部署和线上回归已完成" };
+    if (source === "桌面") {
+      await workflow.recoverTask(first, before.attemptId);
+      expect(taskDispatcher.reminders).toHaveLength(0);
+      await workflow.submitReport({ ...await identity(first), ...result });
+    } else {
+      await finishTaskExecution(first, result);
+    }
+    const review = (await store.findTask(first))!.task.currentExecution!;
+    expect(review.action).toBe("review");
+    expect(review.workActivityId).not.toBe(waiting.workActivityId);
+    const history = await store.listTaskActivities(projectId, first);
+    expect(history.at(-2)).toMatchObject({
+      type: "integration_work_required", workActivityId: waiting.workActivityId, evidence: { mergedCommit: "merged" },
+    });
+    expect(history.at(-1)).toMatchObject({ type: "work_completed", id: review.workActivityId });
+  });
+
   it("桌面占用写入时保留补报告机会，原调查回合仍可提交结论", async () => {
     const { first, projectId } = await startInspection();
     const target = await identity(first);
