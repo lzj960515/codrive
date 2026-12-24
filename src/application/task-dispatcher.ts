@@ -17,6 +17,7 @@ export interface TaskConversationAttachment {
 }
 
 export interface TaskDispatcher {
+  queueWakeup(task: Task): Promise<void>;
   replyToDecision(
     request: DispatchRequest,
     threadId: string,

@@ -267,10 +267,10 @@ export const commandSchema = z.discriminatedUnion("type", [
     payload: z.discriminatedUnion("action", [
       z.object({ taskId: z.string().min(1), action: z.literal("retry") }),
       z.object({
-        action: z.literal("receive_review"),
+        action: z.literal("receive_wakeup"),
         taskId: z.string().min(1),
         attemptId: z.string().min(1),
-        workActivityId: z.string().min(1),
+        reportOpportunityId: z.string().min(1),
         threadId: z.string().min(1),
       }),
       z.object({ taskId: z.string().min(1), action: z.literal("continue") }),

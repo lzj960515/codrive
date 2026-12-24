@@ -306,8 +306,8 @@ export class WorkflowEngine {
         return this.updateTaskDefinition(command.payload);
       case "task.control":
         switch (command.payload.action) {
-          case "receive_review":
-            return this.receiveReview(command.payload);
+          case "receive_wakeup":
+            return this.receiveWakeup(command.payload);
           case "retry":
             return this.retryTask(command.payload.taskId);
           case "continue":
@@ -1152,6 +1152,10 @@ export class WorkflowEngine {
       if (!queueable) throw new WorkflowConflictError("原会话仍在处理上一轮，请等它结束后再发送。");
     }
 
+    return this.queueTaskReply(project, task, message);
+  }
+
+  private async queueTaskReply(project: Project, task: Task, message: string): Promise<Task> {
     const queuedAt = this.now();
     const queued: Task = {
       ...task,
@@ -1216,6 +1220,11 @@ export class WorkflowEngine {
       return null;
     }
     if (dispatch.status === "conversation_active") {
+      if (dispatch.writerConflict) {
+        const waiting = queued ? task : await this.queueTaskReply(project, task, message);
+        await this.queueWakeup(project, waiting);
+        return queued ? null : waiting;
+      }
       if (!queued) await this.store.saveTask(project.id, task);
       return null;
     }
@@ -1972,33 +1981,81 @@ export class WorkflowEngine {
     });
   }
 
-  /** 桌面仍持有送审会话时，让该回合直接接收独立审查结论。 */
-  private receiveReview(input: { taskId: string; attemptId: string; workActivityId: string; threadId: string }) {
+  // 投递前会检查原生队列。出队到桌面执行领取命令之间，避免恢复扫描再次投递。
+  private readonly wakeups = new Map<string, number>();
+
+  private async queueWakeup(project: Project, task: Task): Promise<void> {
+    const execution = task.currentExecution!;
+    const now = Date.parse(this.now());
+    for (const [id, until] of this.wakeups) if (until <= now) this.wakeups.delete(id);
+    if (this.wakeups.has(execution.reportOpportunityId)) return;
+    try {
+      await this.dispatcher.queueWakeup(task);
+      this.wakeups.set(execution.reportOpportunityId, now + 2 * 60_000);
+    } catch (error) {
+      // 保留原执行和未投递的回复，下一次恢复仍可直接接通或重新入队。
+      await this.recordRecoverySuppressed(project.id, task, execution.attemptId,
+        `原会话通知入队失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private receiveWakeup(input: {
+    taskId: string; attemptId: string; reportOpportunityId: string; threadId: string;
+  }) {
     return this.enqueue(async () => {
       const { project, task } = await this.requireTask(input.taskId);
       const execution = task.currentExecution;
-      if (task.status !== "working" || task.requestedAction !== "work" ||
-          task.workActivityId !== input.workActivityId || execution?.action !== "work" ||
-          execution.attemptId !== input.attemptId || execution.threadId !== input.threadId ||
-          execution.status !== "pending" || execution.turnId || execution.reportReminderCount ||
-          execution.submittedActivityId || !(await this.taskCanContinue(project, task))) {
-        throw new WorkflowConflictError("当前任务已变化或已由其他回合接手，请重新读取任务。");
+      if (!execution || !task.requestedAction || task.requestedAction !== execution.action ||
+          execution.threadId !== input.threadId || execution.attemptId !== input.attemptId ||
+          execution.reportOpportunityId !== input.reportOpportunityId || !(await this.taskCanContinue(project, task))) {
+        throw new WorkflowConflictError("通知已过期或任务已暂停，请停止本次处理。");
       }
-      const activities = await this.store.listTaskActivities(project.id, task.id);
-      const work = activities.find(a => a.id === input.workActivityId && a.type === "work_completed");
-      const review = activities.at(-1);
-      if (work?.threadId !== input.threadId || review?.workActivityId !== work.id ||
-          !review.threadId || review.threadId === input.threadId ||
-          (review.type !== "review_approved" && review.type !== "review_changes_requested")) {
-        throw new WorkflowConflictError("请在送审的原会话接收本次独立审查结论。");
+
+      const reply = execution.status === "queued_reply" ? execution.queuedReply : undefined;
+      const schedule = execution.status === "waiting_for_resume" ? execution.scheduledResume : undefined;
+      const pending = execution.status === "pending" && !execution.turnId && !execution.submittedActivityId;
+      const reminder = this.canRequestReport(execution) && !execution.submittedActivityId;
+      if (!pending && !reminder && !reply && !schedule) {
+        throw new WorkflowConflictError("已有其他回合接手或任务已变化，请停止本次处理。");
       }
+      if (schedule && (!schedule.wakeAttemptedAt || Date.parse(schedule.resumeAt) > Date.parse(this.now()))) {
+        throw new WorkflowConflictError("任务已改期，请等待下次通知。");
+      }
+      if ((reply || schedule) && await this.taskResumeWait(project, task)) {
+        throw new WorkflowConflictError("项目运行名额已满，Codrive 会稍后重试。");
+      }
+
+      const prepared = this.prepareTaskForTurn(project, task, { rotateReportOpportunity: true });
+      const current = executionWithoutWait(prepared.currentExecution!);
+      delete current.turnId;
+      delete current.turnCompletedAt;
+      delete current.turnStartedAt;
+      delete current.finishedAt;
+      delete current.reportReminderCount;
       const resumed: Task = {
-        ...task,
-        currentExecution: { ...execution, status: "awaiting_report", leaseExpiresAt: this.leaseExpiration() },
-        updatedAt: this.now(),
+        ...prepared,
+        status: statusForTaskAction(current.action),
+        currentExecution: { ...current, status: "awaiting_report", leaseExpiresAt: this.leaseExpiration() },
       };
       await this.store.saveTask(project.id, resumed);
-      return { task: resumed, review };
+      this.wakeups.delete(input.reportOpportunityId);
+      if (reply || schedule) {
+        await this.recordEvent({
+          type: reply ? "decision.replied" : "task.scheduled_resume_started",
+          projectId: project.id, taskId: task.id, attemptId: execution.attemptId, threadId: input.threadId,
+          before: taskLifecycleState(task), after: taskLifecycleState(resumed),
+        });
+      }
+      if (schedule) {
+        await this.recordTaskLifecycleActivity(project, resumed, "scheduled_resume_started",
+          "计划等待结束，已在原任务对话中继续执行。", resumed.updatedAt, { resumeAt: schedule.resumeAt });
+      }
+      return {
+        taskId: task.id, action: current.action,
+        ...(reply ? { userReply: reply.message } : {}),
+        ...(schedule ? { resumePrompt: schedule.resumePrompt } : {}),
+        ...(reminder || (pending && execution.reportReminderCount) ? { reportOnly: true } : {}),
+      };
     });
   }
 
@@ -2107,6 +2164,14 @@ export class WorkflowEngine {
     });
   }
 
+  private canRequestReport(execution: NonNullable<Task["currentExecution"]>): boolean {
+    if (execution.status !== "awaiting_report") return false;
+    if (execution.turnId) return Boolean(execution.turnCompletedAt);
+    // 桌面已接手的回合由原会话主动汇报，过期后才请求补报。原有的补报重试仍可直接恢复。
+    return Boolean(execution.reportReminderCount && !execution.turnCompletedAt) ||
+      !execution.leaseExpiresAt || Date.parse(execution.leaseExpiresAt) <= Date.parse(this.now());
+  }
+
   recoverTask(taskId: string, expectedAttemptId: string): Promise<Task> {
     return this.enqueue(async () => {
       const found = await this.requireTask(taskId);
@@ -2152,21 +2217,14 @@ export class WorkflowEngine {
           execution.threadId ? { resumePersistedThread: true } : undefined,
         );
       }
-      if (
-        execution.status === "awaiting_report" &&
-        (execution.turnCompletedAt || !execution.turnId)
-      ) {
-        // 桌面端接手后没有本服务可观察的 turn，在现有租约内等原会话汇报。
-        if (!execution.turnId && (execution.turnCompletedAt || !execution.reportReminderCount) && execution.leaseExpiresAt &&
-            Date.parse(execution.leaseExpiresAt) > Date.parse(this.now())) {
-          return found.task;
-        }
+      if (this.canRequestReport(execution)) {
         return this.continueTaskReportRequest(
           found.project,
           found.task,
           execution.threadId ? { resumePersistedThread: true } : undefined,
         );
       }
+      if (execution.status === "awaiting_report" && !execution.turnId) return found.task;
       await this.recordRecoverySuppressed(
         found.project.id,
         found.task,
@@ -2860,6 +2918,7 @@ export class WorkflowEngine {
         // 同一轮延期只记一次，原会话读到的接手凭据在下一次检查时仍有效。
         if (schedule.wakeAttemptedAt) {
           await this.store.saveTask(project.id, task);
+          if (dispatch.writerConflict) await this.queueWakeup(project, task);
           return task;
         }
         const deferred: Task = {
@@ -2881,6 +2940,7 @@ export class WorkflowEngine {
           before: taskLifecycleState(task),
           after: taskLifecycleState(deferred),
         });
+        if (dispatch.writerConflict) await this.queueWakeup(project, deferred);
         return deferred;
       }
 
@@ -3306,7 +3366,10 @@ export class WorkflowEngine {
           updatedAt: this.now(),
         };
         await this.store.saveTask(project.id, withThread);
-        if (conversation.disposition === "conversation_active") return withThread;
+        if (conversation.disposition === "conversation_active") {
+          await this.queueWakeup(project, withThread);
+          return withThread;
+        }
         if (conversation.disposition === "created") {
           await this.recordEvent({
             type: "thread.created",
@@ -3327,6 +3390,7 @@ export class WorkflowEngine {
         return this.dispatcher.startTurn({ ...request, task: withThread }, threadId);
       });
       if (dispatch.status === "conversation_active") {
+        if (dispatch.writerConflict && !recovery?.previousTask) await this.queueWakeup(project, withThread);
         return recovery?.previousTask
           ? this.restoreTaskAfterRecoveryRace(project, recovery.previousTask)
           : withThread;
@@ -3442,6 +3506,7 @@ export class WorkflowEngine {
         return this.dispatcher.requestReport(request, threadId);
       });
       if (dispatch.status === "conversation_active") {
+        if (dispatch.writerConflict && !recovery?.previousTask) await this.queueWakeup(project, taskForTurn);
         return recovery?.previousTask
           ? this.restoreTaskAfterRecoveryRace(project, recovery.previousTask)
           : taskForTurn;

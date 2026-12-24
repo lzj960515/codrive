@@ -6,7 +6,7 @@ import type {
   TaskDispatcher,
   TurnDispatchResult,
 } from "../../src/application/task-dispatcher.js";
-import type { Project } from "../../src/domain/types.js";
+import type { Project, Task } from "../../src/domain/types.js";
 
 export const testModels = {
   primary: "gpt-5.6-sol",
@@ -32,6 +32,12 @@ export class TestRepositoryPathResolver implements RepositoryPathResolver {
 }
 
 export class RecordingTaskDispatcher implements TaskDispatcher {
+  readonly wakeups: Task[] = [];
+
+  async queueWakeup(task: Task): Promise<void> {
+    this.wakeups.push(task);
+  }
+
   readonly opened: DispatchRequest[] = [];
   readonly resumed: Array<DispatchRequest & { threadId: string }> = [];
   readonly started: Array<DispatchRequest & { threadId: string; model: string }> = [];

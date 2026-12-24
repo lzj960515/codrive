@@ -484,7 +484,7 @@ export type CodriveCommand =
       type: "task.control";
       payload:
         | { taskId: string; action: "retry" }
-        | { taskId: string; action: "receive_review"; attemptId: string; workActivityId: string; threadId: string }
+        | { taskId: string; action: "receive_wakeup"; attemptId: string; reportOpportunityId: string; threadId: string }
         | { taskId: string; action: "continue" }
         | { taskId: string; action: "reschedule"; resumeAt: string }
         | {

@@ -86,6 +86,29 @@ lines.on('line', (line) => {
     } finally { await client.stop(); }
   });
 
+  it("恢复扫描跨页识别已排队的通知，只追加新一轮消息，传递入队失败", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codrive-queue-"));
+    const tracePath = join(directory, "requests.ndjson");
+    const executable = join(directory, "fake-codex.mjs");
+    await writeFile(executable, fakeAppServer(tracePath), { mode: 0o755 });
+    const client = new CodexAppServerClient({ executable });
+    try {
+      await client.queueMessage("thread_1", "接收第一轮审查");
+      await client.queueMessage("thread_1", "接收第二轮审查");
+      await expect(client.queueMessage("archived", "接收第三轮审查")).rejects.toThrow(/thread archived/);
+      const writes = (await readFile(tracePath, "utf8")).trim().split("\n")
+        .map(line => JSON.parse(line))
+        .filter(request => request.method !== "thread/queue/list" && request.method.startsWith("thread/"));
+      expect(writes).toMatchObject([
+        { method: "thread/queue/add", params: { threadId: "thread_1", input: [{ text: "接收第二轮审查" }] } },
+        { method: "thread/queue/add", params: { threadId: "archived", input: [{ text: "接收第三轮审查" }] } },
+      ]);
+    } finally {
+      await client.stop();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("names persistent task threads for Codex App visibility", async () => {
     const directory = await mkdtemp(join(tmpdir(), "codrive-app-server-"));
     const tracePath = join(directory, "requests.ndjson");
@@ -296,6 +319,15 @@ lines.on("line", (line) => {
   if (!("id" in request)) return;
 
   let result = {};
+  if (request.method === "thread/queue/list") {
+    const secondPage = request.params.cursor === "next";
+    const text = secondPage ? "接收第一轮审查" : "用户的其他消息";
+    result = { data: [{ input: [{ type: "text", text }] }], nextCursor: secondPage ? null : "next" };
+  }
+  if (request.method === "thread/queue/add" && request.params.threadId === "archived") {
+    process.stdout.write(JSON.stringify({ id: request.id, error: { message: "thread archived" } }) + "\\n");
+    return;
+  }
   if (request.method === "thread/start") result = { thread: { id: "thread_1" } };
   if (request.method === "thread/resume") result = { thread: { id: request.params.threadId } };
   if (request.method === "turn/start") result = { turn: { id: "turn_1" } };

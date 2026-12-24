@@ -450,6 +450,69 @@ describe("巡检任务", () => {
     expect((await store.listTaskActivities(projectId, first)).at(-1)?.type).toBe("integration_completed");
   });
 
+  function lockDesktop() {
+    taskDispatcher.beforeResumeThread = async (_, threadId) => {
+      throw new Error(`thread ${threadId} already has an active writer`);
+    };
+  }
+
+  function receive(task: Task) {
+    const { attemptId, reportOpportunityId, threadId } = task.currentExecution!;
+    return workflow.execute({ type: "task.control", payload: {
+      action: "receive_wakeup", taskId: task.id, attemptId, reportOpportunityId, threadId: threadId!,
+    } });
+  }
+
+  it("入队失败保留看板回复，恢复时重投，原会话只接收一次用户原话", async () => {
+    const { first } = await startInspection();
+    const question = await finishTaskExecution(first, { outcome: "needs_input", summary: "确认范围", question: "修复吗？" });
+    lockDesktop();
+    vi.spyOn(taskDispatcher, "queueWakeup").mockRejectedValueOnce(new Error("队列暂时不可用"));
+    const message = "先解释对旧订单的影响，别改代码。";
+    const waiting = await workflow.replyToDecision({ scope: "task", id: first, message,
+      reportOpportunityId: question.currentExecution!.reportOpportunityId });
+    expect(waiting.currentExecution).toMatchObject({ status: "queued_reply", queuedReply: { message } });
+    await workflow.reconcile();
+    await workflow.reconcile();
+    expect(taskDispatcher.wakeups).toHaveLength(1);
+    await expect(receive(taskDispatcher.wakeups[0]!)).resolves.toMatchObject({ userReply: message });
+    await expect(receive(taskDispatcher.wakeups[0]!)).rejects.toThrow(/过期/);
+    const execution = (await store.findTask(first))!.task.currentExecution!;
+    expect(execution.status).toBe("awaiting_report");
+    expect(execution.queuedReply).toBeUndefined();
+    expect(execution.turnId).toBeUndefined();
+    expect(execution.submittedActivityId).toBeUndefined();
+    await workflow.submitReport({ ...await identity(first), outcome: "needs_input", summary: "解释", question: "只影响新订单，继续吗？" });
+    expect((await store.findTask(first))!.task.status).toBe("waiting_for_input");
+  });
+
+  it("改期后忽略旧唤醒，到期后按原检查点继续，报告机会只轮换一次", async () => {
+    const { first, projectId } = await startInspection();
+    const waiting = await finishTaskExecution(first, {
+      outcome: "blocked", summary: "等待日志更新", resumeAt: "2026-08-03T01:00:00Z", resumePrompt: "核对新日志",
+    });
+    lockDesktop();
+    now = new Date("2026-08-03T01:01:00Z");
+    await workflow.resumeScheduledTasks(now);
+    const notice = taskDispatcher.wakeups[0]!;
+    await workflow.rescheduleTaskResume(first, "2026-08-03T02:00:00Z");
+    await expect(receive(notice)).rejects.toThrow(/改期/);
+    now = new Date("2026-08-03T02:01:00Z");
+    await workflow.resumeScheduledTasks(now);
+    await workflow.resumeScheduledTasks(now, undefined, true);
+    expect(taskDispatcher.wakeups).toHaveLength(2);
+    await expect(receive(taskDispatcher.wakeups[1]!)).resolves.toMatchObject({ resumePrompt: "核对新日志" });
+    await expect(receive(notice)).rejects.toThrow(/过期/);
+    const next = (await store.findTask(first))!.task.currentExecution!;
+    expect(next.scheduledResume).toBeUndefined();
+    expect(next.attemptId).toEqual(waiting.currentExecution!.attemptId);
+    expect(next.reportOpportunityId).not.toEqual(waiting.currentExecution!.reportOpportunityId);
+    await workflow.submitReport({ ...await identity(first), outcome: "no_action", summary: "核对完毕" });
+    expect((await store.listTaskActivities(projectId, first)).map(a => a.type)).toEqual([
+      "blocked", "scheduled_resume_rescheduled", "scheduled_resume_started", "no_action",
+    ]);
+  });
+
   it.each(["自动发送", "取消任务"])("巡检原会话忙时保留回复，重启后%s", async (result) => {
     const { second } = await startInspection();
     await approveInspectionChange(second, "桌面");
@@ -469,6 +532,7 @@ describe("巡检任务", () => {
       currentExecution: { ...before, status: "queued_reply", queuedReply: { message, queuedAt: now.toISOString() } },
     });
     expect(send).not.toHaveBeenCalled();
+    const notice = taskDispatcher.wakeups[0]!;
     await expect(secondReply()).rejects.toThrow(/已回复/);
     await expect(workflow.retryTask(second)).rejects.toThrow(/still active/);
     store = new ProjectStore(store.stateDirectory);
@@ -487,6 +551,7 @@ describe("巡检任务", () => {
     delete taskDispatcher.beforeResumeThread;
     await workflow.reconcile();
     await workflow.reconcile();
+    await expect(receive(notice)).rejects.toThrow(/过期/);
     const after = (await store.findTask(second))!.task;
     expect(after.currentExecution).not.toHaveProperty("queuedReply");
     if (result === "取消任务") {

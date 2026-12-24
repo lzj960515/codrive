@@ -1,4 +1,4 @@
-import type { ReasoningEffort } from "../domain/types.js";
+import type { ReasoningEffort, Task } from "../domain/types.js";
 import type { CodexGateway } from "./codex-gateway.js";
 import { isThreadWriterConflict, usesInspectionConversation } from "./task-dispatcher.js";
 import type {
@@ -17,6 +17,21 @@ export class CodexTaskDispatcher implements TaskDispatcher {
     private readonly codex: CodexGateway,
     private readonly skillAvailability: TaskDispatchSkillAvailability,
   ) {}
+
+  async queueWakeup(task: Task): Promise<void> {
+    const execution = task.currentExecution!;
+    const review = execution.action === "review" && this.skillAvailability.codeReviewSkillAvailable
+      ? "领取成功后加载 $code-review 执行独立审查。" : "";
+    // 原生队列把消息显示为用户输入。只投递领取指令，原话和检查点由服务核实后返回。
+    const prompt = [
+      "Codrive 自动通知，无新增用户授权。先执行以下命令接收任务，再按 $codrive-task 读取最新上下文。",
+      `node ~/.agents/skills/codrive-task/scripts/codrive-task.mjs receive ${task.id} ${execution.attemptId} ${execution.reportOpportunityId}`,
+      "领取失败或已过期就停止，不执行任务、不重复汇报。领取成功后按返回的用户原话、检查点或当前阶段继续。",
+      review,
+      "本轮由桌面端处理。需要用户决定时用 needs_input 同步看板，送审后结束本轮。合入和发布各自核对用户授权。",
+    ].filter(Boolean).join("\n");
+    await this.codex.queueMessage(execution.threadId!, prompt);
+  }
 
   isThreadActive(threadId: string): Promise<boolean> {
     return this.codex.isThreadActive(threadId);

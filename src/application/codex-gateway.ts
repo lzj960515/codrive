@@ -65,6 +65,7 @@ export interface CodexGateway {
   ): Promise<string>;
   resumeThread(threadId: string, cwd: string): Promise<void>;
   setThreadName(threadId: string, name: string): Promise<void>;
+  queueMessage(threadId: string, text: string): Promise<void>;
   startTurn(
     threadId: string,
     cwd: string,

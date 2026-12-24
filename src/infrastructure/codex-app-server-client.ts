@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 
@@ -13,6 +14,8 @@ import type { InitializeResponse } from "./app-server-protocol/InitializeRespons
 import type { ModelListResponse } from "./app-server-protocol/v2/ModelListResponse.js";
 import type { HooksListResponse } from "./app-server-protocol/v2/HooksListResponse.js";
 import type { SkillsListResponse } from "./app-server-protocol/v2/SkillsListResponse.js";
+import type { ThreadQueueAddParams } from "./app-server-protocol/v2/ThreadQueueAddParams.js";
+import type { ThreadQueueListResponse } from "./app-server-protocol/v2/ThreadQueueListResponse.js";
 import type { ThreadReadResponse } from "./app-server-protocol/v2/ThreadReadResponse.js";
 import type { ThreadStartResponse } from "./app-server-protocol/v2/ThreadStartResponse.js";
 import type { ThreadTokenUsageUpdatedNotification } from "./app-server-protocol/v2/ThreadTokenUsageUpdatedNotification.js";
@@ -97,7 +100,8 @@ export class CodexAppServerClient implements CodexGateway {
         version: this.options.version ?? "0.1.0",
       },
       capabilities: {
-        experimentalApi: false,
+        // 内置 Codex 的 thread/queue/list 和 thread/queue/add 要求此客户端能力。
+        experimentalApi: true,
         requestAttestation: false,
       },
     });
@@ -138,6 +142,26 @@ export class CodexAppServerClient implements CodexGateway {
       threadId,
       name,
     });
+  }
+
+  /** 由持有会话的 App Server 消费。恢复扫描时跳过仍在原生队列里的同一条通知。 */
+  async queueMessage(threadId: string, text: string): Promise<void> {
+    await this.start();
+    const connection = this.requireConnection();
+    let cursor: string | null = null;
+    do {
+      const page: ThreadQueueListResponse = await connection.request("thread/queue/list", { threadId, cursor });
+      if (page.data.some(({ input }) =>
+        input.length === 1 && input[0]?.type === "text" && input[0].text === text,
+      )) return;
+      cursor = page.nextCursor;
+    } while (cursor);
+
+    await connection.request("thread/queue/add", {
+      threadId,
+      clientUserMessageId: randomUUID(),
+      input: [{ type: "text", text, text_elements: [] }],
+    } satisfies ThreadQueueAddParams);
   }
 
   async startTurn(

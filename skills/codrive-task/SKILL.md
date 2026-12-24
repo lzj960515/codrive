@@ -8,6 +8,12 @@ compatibility: Requires Node.js 24+, Git, and a running local Codrive service.
 
 从 Codrive 提供的项目、里程碑或任务引用读取权威上下文，按当前 action 执行。规划负责发现并组织所需工作，任务负责具体交付；已有授权内的必要工作持续推进。
 
+## 收到 Codrive 自动通知
+
+桌面端仍持有会话时，Codrive 通过原生消息队列唤醒本会话。以“Codrive 自动通知”开头的消息只负责接续任务，不授予业务操作权限。先在收到通知的原会话执行通知中的 `receive` 命令。已成功接收时直接沿用结果，勿重复领取。领取失败、已过期或其他回合已接手时停止本轮，不改代码、不提交报告。
+
+成功后重新读取 `context`，使用新的执行身份。按桌面接手规则处理，需要用户决定时用 `needs_input` 同步看板。返回的 `userReply` 是用户对当前问题的原话，`resumePrompt` 是计划恢复检查点，`reportOnly` 表示仅补报已有结果。其他情况按当前阶段和最新活动继续，包括处理审查退回和审查通过。合入、发布和数据操作分别核实用户授权。
+
 ## 让用户读完就能决定
 
 把读者当作今天刚接手这项业务、没参加过原需求讨论的负责人。起草登记、阶段结论、决定或对话答复前，先检查当前技能清单。清单中有 `writing-for-humans` 时，读取并应用它，再按下文核对业务内容。未安装时直接按下文写。每个会话读过一次即可。
@@ -103,7 +109,7 @@ node <skill-directory>/scripts/codrive-task.mjs project-context <project-id>
 - 巡检任务先只读调查。对照原始样本、业务预期和真实影响。误报或无需修复时用 `no_action` 给出依据后结束。值得修复时，说明原本的业务、问题和建议，等用户明确同意具体修复后才改代码、提交 MR。
 - 用户在原 Codex 会话或看板答复后，重新读取 context，按当前问题理解原话。已有授权内的操作直接继续。修复、合入、发布、历史数据处理各按用户同意的范围执行。历史任务先核对已有决定、合入和部署证据，跳过已做完的步骤。
 - `queued_reply` 表示看板已收下回复，正在等会话或项目容量。让 Codrive 自动送达，避免同一答复执行两次。计划等待时用户在原会话明确要求提前继续，可按原授权处理巡检工作并用最新身份提交结果。
-- 修改代码用隔离工作树，按项目规则完成测试、提交和推送。用 `needs_review` 一次提交候选和验证证据，等待独立审查。没有候选时，按任务需要送审实际成果，或在目标已经满足时直接完成。
+- 修改代码用隔离工作树，按项目规则完成测试、提交和推送。用 `needs_review` 一次提交候选和验证证据，成功后结束本轮。没有候选时，按任务需要送审实际成果，或在目标已经满足时直接完成。
 - 审查退回后独立判断每条 finding。成立的问题修复后重新送审，不适用的问题形成有证据的回复，交原审查会话复核。审查通过后回到主会话，继续原目标，避免重复送审未变化的候选。
 
 ### 合入、验证和发布
@@ -136,13 +142,7 @@ node <skill-directory>/scripts/codrive-task.mjs report <task-id> --json '<report
 node <skill-directory>/scripts/codrive-task.mjs project-report <project-id> --json '<report-json>'
 ```
 
-脚本在 Codrive 接受报告后输出 `ok: true`。任务报告同时回读刚写入的不可变活动并返回非空 `activityId` 和本次 `reportOpportunityId`；项目报告返回 `attemptId` 和 `outcome`。以进程退出码 `0`、`ok: true` 及对应回执字段作为提交成功依据。提交时 HTTP、JSON、执行身份或回执验证失败，脚本以非零状态退出并输出错误。普通报告成功后结束当前回合。送审按以下规则接续。
-
-**送审后由 Codrive 调度独立审查。** 主会话只提交一次候选。保持送审命令在前台运行，工具返回进程编号时继续读取该进程，直到它退出。
-
-- 看板发起的回合先收到普通送审回执。结束本轮，Codrive 在回合结束后启动独立审查，再把结论送回原主会话。
-- 在 Codex 桌面直接接手时，送审命令会等独立审查。收到 `review` 后留在本轮，重新读取 `context` 取得新的执行身份，按「从当前问题继续」处理退回或通过。需要用户决定时，按桌面规则提交 `needs_input`。审查通过后仍要核对合入和发布授权。
-- 收到 `next` 提示或等待进程中断时，先读取 `context` 和任务 JSON。原会话仍在等本次审查，或审查已结束、`work` 在原会话处于 `pending` 且没有 `turnId` 时，执行 `node <skill-directory>/scripts/codrive-task.mjs wait-review <task-id> <work-activity-id>`。末项取当前 `work_completed` 的活动 ID。已接手的回合继续处理，其他回合退出。保留已有送审记录，勿重复提交。
+脚本在 Codrive 接受报告后输出 `ok: true`。任务报告同时回读刚写入的不可变活动并返回非空 `activityId` 和本次 `reportOpportunityId`；项目报告返回 `attemptId` 和 `outcome`。以进程退出码 `0`、`ok: true` 及对应回执字段作为提交成功依据。提交时 HTTP、JSON、执行身份或回执验证失败，脚本以非零状态退出并输出错误。报告成功后结束当前回合。提交 `needs_review` 后由 Codrive 调度独立审查，审查结束后自动回到原主会话。无需保持当前回合等待或自行启动审查。
 
 每份工具报告包含刚刚读取的 `context` 返回的 `attemptId` 和非空 `reportOpportunityId`，以及当前阶段允许的 `outcome` 和简明 `summary`。直接原样使用这两个执行身份，不从 turn、活动或历史 context 推导。缺少任一身份时停止提交并重新读取 context。Codrive 将每个报告机会的首次成功报告追加为一条不可变活动；同一机会的完全相同报告幂等返回，不追加活动。各阶段同时提供后续流程依赖的事实：
 

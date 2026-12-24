@@ -33,6 +33,10 @@ class RecordingGateway implements CodexGateway {
     this.calls.push({ method: "setThreadName", args: [threadId, name] });
   }
 
+  async queueMessage(threadId: string, text: string): Promise<void> {
+    this.calls.push({ method: "queueMessage", args: [threadId, text] });
+  }
+
   async startTurn(
     threadId: string,
     cwd: string,

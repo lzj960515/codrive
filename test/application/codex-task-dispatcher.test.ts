@@ -23,6 +23,10 @@ class RecordingGateway implements CodexGateway {
     this.calls.push({ method: "setThreadName", args: [threadId, name] });
   }
 
+  async queueMessage(threadId: string, text: string): Promise<void> {
+    this.calls.push({ method: "queueMessage", args: [threadId, text] });
+  }
+
   async startTurn(
     threadId: string,
     cwd: string,
@@ -142,6 +146,21 @@ function createDispatcher(
 }
 
 describe("CodexTaskDispatcher", () => {
+  it("原生通知只携带领取命令，避免把用户原话当成新的授权或沿用托管提问规则", async () => {
+    const gateway = new RecordingGateway();
+    const dispatcher = createDispatcher(gateway);
+    const current = task();
+    Object.assign(current.currentExecution!, {
+      status: "queued_reply", threadId: "desktop", queuedReply: { message: "不要合入", queuedAt: timestamp },
+    });
+    await dispatcher.queueWakeup(current);
+    const [target, prompt] = gateway.calls[0]!.args;
+    expect(target).toBe("desktop");
+    expect(prompt).toContain("receive task_1 attempt_1 report_opportunity_attempt_1");
+    expect(prompt).not.toContain("不要合入");
+    expect(prompt).toContain("needs_input");
+  });
+
   it("sends the exact user answer with stage guidance to the bound conversation", async () => {
     const gateway = new RecordingGateway();
     const dispatcher = createDispatcher(gateway, true);
