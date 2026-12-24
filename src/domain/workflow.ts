@@ -58,7 +58,7 @@ export function startTaskExecution(
       status: "pending",
       startedAt: now,
       modelRouting,
-      ...(["review", "integrate"].includes(action)
+      ...(action === "review"
         ? { workActivityId: requireWorkActivity(task) }
         : {}),
     },
@@ -68,12 +68,10 @@ export function startTaskExecution(
   return nextTask;
 }
 
-/** 巡检在原回合接着工作。旧回合已结束后补结算的报告仍由调度器派发。 */
-export function continuesWorkInCurrentTurn(task: Task, report: TaskReport): boolean {
-  if (report.outcome === "repair_authorized") return true;
-  const execution = task.currentExecution;
-  return task.source?.kind === "inspection" && report.outcome === "work_required" &&
-    Boolean(execution?.threadId) && !(execution?.turnId && execution.turnCompletedAt);
+/** 旧客户端随 completed 提交代码候选时，仍需独立审查。 */
+export function requestsReview(report: TaskReport): boolean {
+  return report.outcome === "needs_review" ||
+    (report.outcome === "completed" && Boolean(report.candidateCommit));
 }
 
 export function applyTaskReport(
@@ -85,30 +83,19 @@ export function applyTaskReport(
   validateTaskReport(task, report, reportSubmittedAt);
   const execution = task.currentExecution!;
   if (report.outcome === "needs_input") {
-    return suspendTaskForInput(task, report, now);
+    return suspendTaskForInput(task, now);
   }
   if (isScheduledBlocker(report)) {
     return suspendTaskForScheduledResume(task, report, now);
   }
-  const transition = transitionForReport(execution.action, report.outcome);
-  if (continuesWorkInCurrentTurn(task, report)) {
-    // 旧候选保留在任务和合入活动上，后续工作产生自己的审查证据。
-    const { workActivityId: _previousWork, ...continuing } = execution;
-    return {
-      ...task,
-      status: transition.status,
-      requestedAction: transition.action,
-      currentExecution: { ...continuing, action: "work" },
-      updatedAt: now,
-    };
-  }
+  const transition = transitionForReport(execution.action, report);
   const { currentExecution: _completedExecution, ...taskWithoutExecution } = task;
   const nextTask: Task = {
     ...taskWithoutExecution,
     status: transition.status,
     requestedAction: transition.action,
     modelRouting: execution.modelRouting,
-    ...(reportCreatesWorkResult(execution.action, report.outcome)
+    ...(requestsReview(report)
       ? { workActivityId: requireSubmittedActivity(execution) }
       : {}),
     updatedAt: now,
@@ -137,12 +124,13 @@ function suspendTaskForScheduledResume(
   };
 }
 
-function suspendTaskForInput(task: Task, report: TaskReport, now: string): Task {
+function suspendTaskForInput(task: Task, now: string): Task {
+  const { scheduledResume: _oldSchedule, ...execution } = task.currentExecution!;
   return {
     ...task,
     status: "waiting_for_input",
     currentExecution: {
-      ...task.currentExecution!,
+      ...execution,
       status: "waiting_for_input",
     },
     updatedAt: now,
@@ -165,7 +153,7 @@ export function validateTaskReport(
 
   validateReportArtifacts(execution.action, report, now);
   if (report.outcome !== "needs_input") {
-    transitionForReport(execution.action, report.outcome);
+    transitionForReport(execution.action, report);
   }
 }
 
@@ -176,18 +164,18 @@ function validateReportArtifacts(
 ): void {
   validateScheduledBlocker(report, now);
   if (
-    action === "investigate" &&
+    report.outcome === "no_action" &&
     (report.workspacePath || report.candidateCommit || report.baseCommit ||
       report.reviewedMainCommit || report.mergedCommit)
   ) {
-    throw new InvalidTaskReportError("调查阶段仅报告调查结果，请在同意修复后再提交代码。");
+    throw new InvalidTaskReportError("无需处理的结论不应包含代码交付信息。");
   }
   if (report.outcome === "needs_input") {
     requireReportFields(report, ["question"]);
   }
   if (
     action === "work" &&
-    report.outcome === "completed" &&
+    requestsReview(report) &&
     report.candidateCommit
   ) {
     requireReportFields(report, ["workspacePath"]);
@@ -200,12 +188,6 @@ function validateReportArtifacts(
     throw new InvalidTaskReportError(
       `Report ${report.attemptId} requires findings for changes_requested`,
     );
-  }
-  if (action === "integrate" && report.outcome === "needs_review") {
-    requireReportFields(report, [
-      "workspacePath",
-      "candidateCommit",
-    ]);
   }
 }
 
@@ -263,57 +245,32 @@ function requireReportFields(
 }
 
 export function statusForTaskAction(action: TaskAction): TaskStatus {
-  switch (action) {
-    case "investigate":
-      return "investigating";
-    case "work":
-      return "working";
-    case "review":
-      return "reviewing";
-    case "integrate":
-      return "integrating";
-  }
+  if (action === "work") return "working";
+  if (action === "review") return "reviewing";
+  throw new InvalidTaskReportError(`Unsupported task action ${action}`);
 }
 
 function transitionForReport(
   action: TaskAction,
-  outcome: TaskReport["outcome"],
+  report: TaskReport,
 ): { status: TaskStatus; action: TaskAction | null } {
-  if (outcome === "blocked") {
-    return { status: "blocked", action };
+  const { outcome } = report;
+  if (outcome === "blocked") return { status: "blocked", action };
+  if (action === "work") {
+    if (requestsReview(report)) return { status: "reviewing", action: "review" };
+    if (outcome === "completed" || outcome === "no_action") {
+      return { status: "done", action: null };
+    }
   }
-
-  if (action === "investigate" && outcome === "no_action") {
-    return { status: "done", action: null };
-  }
-  if (action === "investigate" && outcome === "repair_authorized") {
+  if (action === "review" && (outcome === "approved" || outcome === "changes_requested")) {
     return { status: "working", action: "work" };
   }
-  if (action === "work" && outcome === "completed") {
-    return { status: "reviewing", action: "review" };
-  }
-  if (action === "review" && outcome === "changes_requested") {
-    return { status: "working", action: "work" };
-  }
-  if (action === "review" && outcome === "approved") {
-    return { status: "integrating", action: "integrate" };
-  }
-  if (action === "integrate" && outcome === "needs_review") {
-    return { status: "reviewing", action: "review" };
-  }
-  if (action === "integrate" && outcome === "work_required") {
-    return { status: "working", action: "work" };
-  }
-  if (action === "integrate" && outcome === "completed") {
-    return { status: "done", action: null };
-  }
-
   throw new InvalidTaskReportError(`Outcome ${outcome} is invalid for ${action}`);
 }
 
 function requireWorkActivity(task: Task): string {
   if (!task.workActivityId) {
-    throw new Error(`Task ${task.id} has no work activity for review or integration`);
+    throw new Error(`Task ${task.id} has no work activity for review`);
   }
   return task.workActivityId;
 }
@@ -325,14 +282,4 @@ function requireSubmittedActivity(
     throw new Error(`Task execution ${execution.attemptId} has no submitted activity`);
   }
   return execution.submittedActivityId;
-}
-
-function reportCreatesWorkResult(
-  action: TaskAction,
-  outcome: TaskReport["outcome"],
-): boolean {
-  return (
-    (action === "work" && outcome === "completed") ||
-    (action === "integrate" && outcome === "needs_review")
-  );
 }

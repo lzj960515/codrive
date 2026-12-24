@@ -21,7 +21,7 @@ export type ProjectArchiveBlocker =
 
 export function isActiveProjectTask({ status, currentExecution }: Task): boolean {
   return Boolean(
-    ["investigating", "working", "reviewing", "integrating"].includes(status) &&
+    ["working", "reviewing"].includes(status) &&
     currentExecution &&
     ["pending", "running", "retry_scheduled", "awaiting_report"].includes(currentExecution.status),
   );

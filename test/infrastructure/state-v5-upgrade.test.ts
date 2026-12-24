@@ -12,7 +12,7 @@ describe("state schema v5 upgrade", () => {
     const { directory, project, task } = await persistedV4State();
     await ensureCurrentState(directory);
     const marker = await readFile(join(directory, "state-schema.json"), "utf8");
-    expect(JSON.parse(marker).schemaVersion).toBe(5);
+    expect(JSON.parse(marker).schemaVersion).toBe(6);
     const store = new ProjectStore(directory);
     await store.initialize();
     let snapshot = (await store.getProject(project.id))!;

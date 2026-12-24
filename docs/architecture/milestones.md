@@ -24,7 +24,7 @@ Every concrete delivery follows ordinary Work, independent Review, and Integrati
 
 `task.report_discovery` records a stable request ID, current task attempt, summary, evidence, and affected tasks. It is non-terminal and does not consume the current task report opportunity. Review `findings` continue to mean actionable delivery blockers.
 
-Assessment starts for an initial goal, changed goal/task definitions or product facts, explicit discoveries, user decisions, and manual replanning. A member task reaching `done` or `cancelled` requests assessment only when an unresolved resolution lists it in `waitForTaskIds`, or every member task has ended. Historical resolved waits have no effect. Work, Review, integration transitions, local blockers, input requests, scheduled waits, and retries stay within the task lifecycle; cross-task implications use `task.report_discovery`. Cancellations applied by the owner's accepted plan request another turn only when an unresolved prerequisite still references those cancelled tasks after the plan's resolutions are applied.
+Assessment starts for an initial goal, changed goal/task definitions or product facts, explicit discoveries, user decisions, and manual replanning. A member task reaching `done` or `cancelled` requests assessment only when an unresolved resolution lists it in `waitForTaskIds`, or every member task has ended. Historical resolved waits have no effect. Work and Review transitions, local blockers, input requests, scheduled waits, and retries stay within the task lifecycle; cross-task implications use `task.report_discovery`. Cancellations applied by the owner's accepted plan request another turn only when an unresolved prerequisite still references those cancelled tasks after the plan's resolutions are applied.
 
 The owner reads both explicit discoveries and valid stage reports when assessment runs; retaining a report as evidence does not itself request assessment. It distinguishes facts from hypotheses, checks missing consumers and failed premises, and records a disposition. Two sources can refer to the same investigation or business question without creating duplicate tasks. Idempotency handles retried requests; AI handles semantic duplication with source references.
 
@@ -38,9 +38,9 @@ Waiting for the user ends that evaluation turn, not the owner's responsibility. 
 
 ## Restricting work already in progress
 
-Persist the affecting activity before interrupting an in-flight task. Dispatch, retry, recovery, and integration check unresolved restrictions. Confirmed interruption preserves the original task, attempt, conversation, candidate, and checkpoint while releasing task capacity and integration ownership. An unconfirmed interruption retains its actual occupancy and exposes the failure; neither interruption nor cancellation reverses completed external operations.
+Persist the affecting activity before interrupting an in-flight task. Dispatch, retry and recovery check unresolved restrictions. Confirmed interruption preserves the original task, attempt, conversation, candidate, and checkpoint while releasing task capacity. An unconfirmed interruption retains its actual occupancy and exposes the failure; neither interruption nor cancellation reverses completed external operations.
 
-证据解决相关活动后，原任务按容量和合入资格重新排队。仍有效的任务保留登记信息并结合当前决定继续；有文档路径时，恢复回合读取原文件的最新内容。失效的交付按现有取消流程处理，必要时创建替代任务。已开始任务的登记路径与里程碑归属保持稳定。
+证据解决相关活动后，原任务按项目容量重新调度。仍有效的任务保留登记信息并结合当前决定继续；有文档路径时，恢复回合读取原文件的最新内容。失效的交付按现有取消流程处理，必要时创建替代任务。已开始任务的登记路径与里程碑归属保持稳定。
 
 ## Replying to a current decision
 
@@ -61,7 +61,7 @@ interrupted. Its own App Server uses `thread_unload_delay_secs=0`; per-conversat
 operations wait for `thread/closed` before resuming and starting the next turn.
 A failed start also releases the subscription when a fresh snapshot confirms an
 idle conversation. Submitting a report alone does not release an active turn.
-Codex App 仍可能持有独立的写入锁。巡检合入回复会加入下方的[合入队列](#合入按实际仓库排队)，其他问题保留原有的冲突提示。
+Codex App 仍可能持有独立的写入锁。主会话回复会[暂存至原会话可用](#主会话回复与并发)，其他问题保留原有的冲突提示。
 
 ## Completion and conversations
 
@@ -71,7 +71,7 @@ All member tasks reaching terminal states triggers assessment, not automatic mil
 | --- | --- |
 | Project selection | `[调度] <project name>`, referenced by `planningThreadId` |
 | Milestone assessment | `[里程碑] <milestone title>`, referenced by `threadId` |
-| Work and integration | Existing task work conversation |
+| Work | Existing task work conversation |
 | Independent Review | Existing `[review] <task title>` conversation |
 
 All conversations are visible in the current project. Each turn rereads authoritative context. Automatic dispatch checks for an already active role conversation, including a user-started reply, and accepts plans through serialized identity/version validation. After a milestone reaches `done`, replies in its persistent conversation remain historical discussion outside the planning execution lifecycle, preserving completion and leaving the project's planning slot available. Model routing, retries, report opportunities, and recovery reuse planning execution mechanisms.
@@ -97,13 +97,12 @@ The four managed Skills remain the entry points: Forge registers product goals, 
 
 巡检问题保留 Codex 最终答复的段落、表格和例子。输入框上方的「按你的建议来」「举例说明」按原话回复当前任务。已有草稿时，两项快捷回复暂时禁用。历史问题中的选项仍可在原文中阅读。AI 结合本轮建议理解回复，按钮本身不触发授权或部署。
 
-Codrive 发起巡检调查或合入时会在提示中说明本轮接收对话。当前回合成功完成、未提交其他结果时，服务按线程和回合读取非空最终答复，沿用 `needs_input` 和 `question` 保存原文。已提交的报告优先。读不到答复时沿用补报告流程。服务重连和静默恢复也核对执行、回合和已有报告。桌面端直接接手的回合仍由任务技能提交提问。其他阶段和非巡检任务的汇报方式不变。
+Codrive 发起巡检主会话时会在提示中说明本轮接收对话。当前回合成功完成、未提交其他结果时，服务按线程和回合读取非空最终答复，沿用 `needs_input` 和 `question` 保存原文。已提交的报告优先。读不到答复时沿用补报告流程。服务重连和静默恢复也核对执行、回合和已有报告。桌面端直接接手的回合仍由任务技能提交提问。其他阶段和非巡检任务的汇报方式不变。
 
-1. 巡检任务登记时直接排入调查队列，按项目并发名额在各自主会话执行只读调查 `investigate`。调查结论为 `no_action` 时直接结束。值得修复时先在对话里征询意见。
-2. 用户明确同意后，同一会话以 `repair_authorized` 进入 `work`，使用新的报告机会。追问和补证仍在调查阶段。用户意图由当前会话结合上下文判断。
-3. 真正的交付走独立审查。通过后回主会话核对 MR 和授权，需要用户决定时在合入阶段提问。等待期间释放仓库合入名额。看板先接收回复，取得资格后发回原会话，桌面端直接接手时用 `resume-integration`。合入、生产发布和数据处理按各自授权范围推进。
-4. 巡检合入阶段的 `work_required` 在原回合切换到 `work`。保留原执行及会话，换用新的报告机会，旧候选留在合入证据中。桌面端沿用接手时的等待回执，Codrive 发起的回合继续跟踪原 turn。只有明确获得发布授权后才执行发布，结果形成新的工作证据并独立送审。普通任务仍单独派发后续工作。
-5. 看板通过 `GET /api/projects/:projectId/inspections` 获取日期列表和所选报告，省略 `date` 查询参数时取最近一份。任务活动、问题和回复沿用任务详情及 `decision.reply`。GitLab 状态由任务会话在征询和执行前读取，页面不轮询 GitLab。
+1. 主会话 `work` 先只读调查。不需处理时用 `no_action` 结束。值得修复时说明问题，取得用户同意后直接实现。
+2. 代码改动用 `needs_review` 送审。独立 `review` 会话按本轮候选审查，退回和通过都交回主会话。没有代码改动时可以直接完成，必要时也可主动送审。
+3. 主会话根据授权合入、测试和发布。只授权测试时，报告测试结果，若仍需要上线就另行征询。用 `completed` 提交最终结果。修改过已审查的候选时重新送审。
+4. 看板从 `GET /api/projects/:projectId/inspections` 读取日期与日报，任务详情保留原问题。回复走 `decision.reply`，AI 在原会话核对 GitLab 和部署状态。
 
 ## Project workspace
 
@@ -130,17 +129,11 @@ scheduled waits, and capacity retry waits can. Cancellation preserves history,
 clears scheduled resumes, and uses the existing planning and milestone updates.
 Agent-directed and project cancellation retain their explicit interruption path.
 
-### 合入按实际仓库排队
+### 主会话回复与并发
 
-项目并发上限控制正在执行的任务总数。合入互斥按当前工作成果所属的 Git 主仓库判断。比如同一工作空间内，EX 正在合入时 Creator 可以同时合入，第二个 EX 任务仍需等待。同一个主仓库下的不同工作树共用名额，登记在不同 Codrive 项目里也遵守这条规则。
+项目并发上限和里程碑限制继续生效。同一仓库可以同时推进多个任务。合入前核对实际主线、候选与 CI，处理冲突后重新验证。集成测试要确认环境运行的版本。发布前核对提交范围、生产版本和在途流水线，避免重复部署或带入未授权改动。
 
-调度和看板按任务当前绑定的 `workActivityId` 查找对应的 `work_completed.evidence.repositoryPath`。这条路径在提交工作结果时由 Git 的共享目录确定。没有仓库证据时，先用已有任务来源的仓库路径，再回退到项目登记路径。仅读取内存中的合入任务与工作记录。
-
-巡检合入时，用户点击快捷回复或手动输入一次即可。同仓合入、项目并发已满或原会话忙时，任务转入 `integrating`，执行状态为 `queued_reply`。在原执行的 `queuedReply` 暂存原文和排队时间，沿用当前问题、原会话和工作成果。排队不占用项目和仓库名额。旧问题、重复回复、暂停项目和前置限制仍按原规则处理。
-
-任务调度、服务启动和定期恢复会按排队时间重新检查。原会话占用或启动失败时保留原话，下次调度自动重试。发送成功后轮换报告机会，清除排队内容。取消任务时也会清除。原文只暂存于任务文件，事件历史不留副本。旧版不识别仍在排队的执行，回退前先排空队列。排队的追问仍按追问处理，合入授权只涵盖用户同意的范围。
-
-新合入任务等待原会话接通时继续保留本仓库名额。巡检等待用户决定、任务进入计划等待时释放名额。手动重试、原会话接手、定时恢复和中断恢复也检查同仓竞争。升级时如同一仓库已有多条等待启动或等待答复的记录，优先恢复最早一条。调度顺序不改变修复、合入、发布的授权范围。
+主会话忙或项目并发已满时，看板将用户原文和时间暂存在原执行的 `queuedReply`，显示“回复已排队”。调度、启动和定期恢复会重试，送达或取消后清除。追问仍按追问处理。旧问题、重复回复、暂停项目和前置限制仍按原规则检查。
 
 ### 原会话占用与计划接手
 
@@ -148,6 +141,6 @@ Agent-directed and project cancellation retain their explicit interruption path.
 
 原会话由 Codex 桌面端持有时，App Server 可能在恢复线程或启动回合时返回该线程已有写入者。Codrive 按会话忙碌处理，沿用原线程。补报告保留本轮身份，计划恢复保留检查点，到期首次遇锁后等空闲通知或定期扫描再次检查。其他启动错误仍按原有失败流程处理。
 
-巡检任务等待合入答复或计划恢复时，原会话可用 `resume-integration` 接手。服务核对当前任务、执行、报告机会和原会话，再检查项目状态、并发名额及仓库合入资格。成功后清除计划，回读上下文取得新报告机会。若已经从外部交付，按原授权核对合入、发布和回归证据后汇报，跳过已执行的操作。
+用户在原主会话答复后可按授权继续，不用单独登记接手。巡检计划等待期间，原会话也可提交当前处理结果。服务保留执行、会话和检查点，给已占用的报告机会换新身份，采纳新结果后撤销旧计划。
 
 已绑定原会话且服务尚未启动回合的任务收到有效报告时，直接应用结果。已有运行回合的任务仍等待对应回合结束。旧报告机会和真正失败的执行仍受原有校验约束。

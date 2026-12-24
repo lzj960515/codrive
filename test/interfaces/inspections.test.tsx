@@ -151,7 +151,7 @@ it("另一任务进入待决定时保留正在阅读的原文、焦点和输入�
     } as unknown as Snapshot;
     await act(async () => root.render(<Inspections {...props} snapshot={snapshot} revision={revision} />));
   }
-  await render("investigating");
+  await render("working");
   expect(host.querySelector("article li")?.textContent).toBe("停止新增免邮券作业（推荐）");
   const shortcuts = Array.from(host.querySelectorAll<HTMLButtonElement>("article section button"))
     .filter((button) => button.textContent);

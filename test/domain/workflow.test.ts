@@ -45,9 +45,7 @@ function applyTaskReport(
 }
 
 function task(overrides: Partial<Task> = {}): Task {
-  const requiresWorkBinding = ["review", "integrate"].includes(
-    overrides.requestedAction ?? "",
-  );
+  const requiresWorkBinding = overrides.requestedAction === "review";
   return {
     id: "task_1",
     projectId: "project_1",
@@ -173,15 +171,15 @@ describe("task workflow", () => {
       timestamp,
     );
     expect(approved).toMatchObject({
-      status: "integrating",
-      requestedAction: "integrate",
+      status: "working",
+      requestedAction: "work",
     });
 
-    const integrating = startTaskExecution(approved, "integrate_attempt", timestamp);
+    const delivery = startTaskExecution(approved, "integrate_attempt", timestamp);
     const completed = applyTaskReport(
-      integrating,
+      delivery,
       {
-        taskId: integrating.id,
+        taskId: delivery.id,
         attemptId: "integrate_attempt",
         outcome: "completed",
         summary: "Merged",
@@ -244,7 +242,7 @@ describe("task workflow", () => {
     expect(completed.currentExecution).toBeUndefined();
   });
 
-  it.each(["work", "review", "integrate"] as const)(
+  it.each(["work", "review"] as const)(
     "keeps the same %s execution while a planned blocker waits",
     (action) => {
       const started = startTaskExecution(
@@ -369,7 +367,7 @@ describe("task workflow", () => {
       },
       {
         task: startTaskExecution(
-          task({ status: "integrating", requestedAction: "integrate" }),
+          task({ status: "working", requestedAction: "work" }),
           "integrate_attempt",
           timestamp,
         ),
@@ -394,6 +392,5 @@ describe("task workflow", () => {
 
 function statusForAction(action: NonNullable<Task["requestedAction"]>): Task["status"] {
   if (action === "review") return "reviewing";
-  if (action === "integrate") return "integrating";
   return "working";
 }

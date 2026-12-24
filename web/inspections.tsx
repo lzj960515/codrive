@@ -123,12 +123,12 @@ function Calendar({ dates, date, pick }: { dates: string[]; date: string; pick: 
 
 function state(task: Task, label: ViewProps["label"]) {
   if (task.status === "waiting_for_input") return { name: "待你决定", kind: "waiting", icon: CircleHelp };
-  if (["queued_reply", "waiting_for_conversation", "awaiting_report"].includes(task.displayStatus))
+  if (["pending", "queued_reply", "waiting_for_conversation", "awaiting_report", "retry_scheduled", "interrupted"].includes(task.displayStatus))
     return { name: label(task.displayStatus), kind: "active", icon: Clock3 };
   if (task.noAction) return { name: "无需处理", kind: "quiet", icon: CircleMinus };
   if (task.scheduledResume) return { name: "等待复查", kind: "active", icon: Clock3 };
-  if (task.status === "blocked") return { name: "执行受阻", kind: "blocked", icon: TriangleAlert };
-  if (task.status === "backlog") return { name: "待调查", kind: "active", icon: CircleDashed };
+  if (task.status === "blocked") return { name: label(task.displayStatus), kind: "blocked", icon: TriangleAlert };
+  if (task.displayStatus === "backlog") return { name: "待开始", kind: "active", icon: CircleDashed };
   if (task.status === "done") return { name: "已完成", kind: "done", icon: CircleCheck };
   if (task.status === "cancelled") return { name: "已取消", kind: "quiet", icon: CircleMinus };
   return { name: label(task.displayStatus), kind: "active", icon: Search };
@@ -231,7 +231,7 @@ function Reading({ task, view }: { task: Task; view: ViewProps }) {
           text && <Markdown text={text} />
         )}
         {queued && active?.queuedReply && (
-          <QueuedReply message={active.queuedReply.message} wait={task.integrationWait?.message} />
+          <QueuedReply message={active.queuedReply.message} />
         )}
         {!data && !warning && (
           <div className="ir-loading" role="status">

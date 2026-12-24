@@ -24,7 +24,7 @@ Codrive is a local task manager for **Codex App**. It organizes agreed goals int
 
 - **Automatic execution:** Turn goals into actionable tasks, order the work, and keep it moving.
 - **Adaptive planning:** Update tasks and plans as new information emerges. You decide when the work needs to expand beyond its original scope.
-- **Independent review:** Review each result separately and complete milestones only after they meet the acceptance criteria.
+- **Independent review:** A separate conversation reviews code. The original conversation handles feedback, merging and releases within the scope you approve.
 - **Visible progress:** Track progress on the board, revisit planning, execution, and review, and step in whenever a decision is needed.
 
 ## Get started

@@ -50,11 +50,9 @@ const taskReportSchema = z.object({
   reportOpportunityId: z.string().min(1),
   outcome: z.enum([
     "no_action",
-    "repair_authorized",
     "completed",
     "approved",
     "changes_requested",
-    "work_required",
     "needs_review",
     "needs_input",
     "blocked",
@@ -269,13 +267,6 @@ export const commandSchema = z.discriminatedUnion("type", [
     payload: z.discriminatedUnion("action", [
       z.object({ taskId: z.string().min(1), action: z.literal("retry") }),
       z.object({ taskId: z.string().min(1), action: z.literal("continue") }),
-      z.object({
-        taskId: z.string().min(1),
-        action: z.literal("resume_integration"),
-        attemptId: z.string().min(1),
-        reportOpportunityId: z.string().min(1),
-        threadId: z.string().min(1),
-      }),
       z.object({
         taskId: z.string().min(1),
         action: z.literal("reschedule"),

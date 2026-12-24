@@ -14,9 +14,9 @@ compatibility: Requires Node.js 24+, Git, and a running local Codrive service.
 
 ### 巡检直接在原对话里商量
 
-本轮调度消息写明「本轮由 Codrive 接收巡检对话」，且当前仍在巡检调查或合入阶段时，若要用户做决定，**把完整解释和问题直接写在最终答复里，到这里停下**。Codrive 会将原文登记为 `needs_input`。无需调用 `report` 提交提问、另写摘要、生成按钮或再复述一次。用户追问时先回答他真正没听懂的地方，仍需他决定时把关键背景和建议自然带回来。
+本轮调度消息写明「本轮由 Codrive 接收巡检对话」，且当前是巡检主会话 `work` 时，若要用户做决定，**把完整解释和问题直接写在最终答复里，到这里停下**。Codrive 会将原文登记为 `needs_input`。无需调用 `report` 提交提问、另写摘要、生成按钮或再复述一次。用户追问时先回答他真正没听懂的地方，仍需他决定时把关键背景和建议自然带回来。
 
-桌面端直接接手、收到补报告请求或本轮缺少上述提示时，仍按「汇报契约」用 `needs_input` 保持看板同步。`question` 写完整对话原文，保留解释、例子和取舍。巡检都用自由回复，不写按钮列表。无需处理、计划等待、授权、工作成果、审查、合入结果等事实继续按原协议提交。
+桌面端直接接手、收到补报告请求或本轮缺少上述提示时，仍按「汇报契约」用 `needs_input` 保持看板同步。`question` 写完整对话原文，保留解释、例子和取舍。巡检都用自由回复，不写按钮列表。同意后在原会话直接做已获授权的事，送审或完成时一并说明授权范围和结果。
 
 「举例说明」是追问。收到「按你的建议来」时，先回看当前问题。只有上一次明确推荐了一个具体行动、范围清晰且与当前事实一致时，才按这项建议继续。若有多个方向、问题已变或需要额外授权，先问清楚。按任务要求分别取得修复、合入、发布和数据操作的授权。
 
@@ -77,16 +77,16 @@ node <skill-directory>/scripts/codrive-task.mjs project-context <project-id>
 
 ## 连续任务工作区
 
-项目调度、里程碑负责人、调查、工作与审查都使用当前项目下可见的持久对话，每轮重新读取当前 context。Codrive 将持久任务对话归属到产品仓库根目录，让工作和审查对话始终显示在 Codex App 的同一个项目下。任务主会话承接调查、用户决定、修复、验证、审查反馈处理、合入与发布。交付后独立的 Review 会话负责审查与复审。复审沿用原审查会话，结合后续修改、反证和上一轮结论重新判断。
+项目调度、里程碑负责人、调查、工作与审查都使用当前项目下可见的持久对话，每轮重新读取当前 context。Codrive 将持久任务对话归属到产品仓库根目录，让工作和审查对话始终显示在 Codex App 的同一个项目下。主会话 `work` 从调查一直负责到交付。需要审查时由独立的 `review` 会话检查成果。复审沿用原审查会话，结合后续修改、反证和上一轮结论重新判断。
 
 对话目录表示产品归属；`context.workspacePath` 和 `context.delivery` 来自当前绑定的 `work` 活动。审查与合入绑定有 `candidateCommit` 的活动时，只处理该候选。没有候选时核实发布、迁移、验证等实际工作。只读调查不需要工作树。
 
-- `context` 返回 `workspacePath` 时，先进入该工作树，再执行当前阶段。提交与审查基线使用 `context.delivery`，并用实际 Git 状态确认。
+- `context` 返回 `workspacePath` 时，先检查工作树是否仍存在。已合入并清理的工作树无需重建，后续验证以合入提交与实际部署为准。提交与审查基线使用 `context.delivery`，并用实际 Git 状态确认。
 - 当前 `work` 需要改代码且尚未记录 `workspacePath` 时，先检查规范路径 `<repository>/.worktrees/codrive/<project-id>/<task-id>`；已有工作树就继续使用，没有时再创建。
 - 进入工作树后检查 `git status`、提交历史和差异，把已有改动作为当前任务的连续执行现场。结合任务正文和版本历史，自主决定保留、修改、整合或清理，然后继续当前阶段。
 - 主仓库中的用户改动保持原样；开发工作放在任务工作树，合入时基于最新主分支安全整合。
 
-把 `needs_input` 用于产品取舍、修复或合入等授权、外部凭据和权限。工作树恢复、现有改动归属、Git 冲突和代码取舍由当前 Codex 根据可见事实完成。
+需要产品取舍、额外授权、外部凭据或权限时，按上文的对话规则提问。工作树恢复、现有改动归属、Git 冲突和代码取舍由当前 Codex 根据可见事实完成。
 
 ## 执行中发现与受影响工作
 
@@ -94,61 +94,31 @@ node <skill-directory>/scripts/codrive-task.mjs project-context <project-id>
 
 报告事实后，当前任务内不受影响的工作继续。开始、恢复以及合入或其他有副作用的操作前，重新读取当前任务限制和授权；受影响执行保留定义、候选和检查点，按 Codrive 的中断与恢复状态继续。针对仍未确定的问题先收集证据；对已经授权的业务结果与必要漏项自主处理。影响多个任务的业务取舍汇入里程碑负责人会话，单个任务独有的权限或语义问题沿既有 `needs_input` 处理。
 
-## 巡检调查 `investigate`
-
-`source.kind` 为 `inspection` 的任务从只读调查开始。读原始登记和业务依据，沿真实样本对照正常流程，核实预期、实际结果、原因、影响和重试恢复情况。判断维持现状的代价及修复收益。未获同意前不改代码、不开 MR、不写生产。
-
-- 符合预期、已恢复且无需干预、收益有限或用户决定不修时，报 `no_action`。在 `summary` 交代事实、理由和重新评估条件，直接结束，跳过开发与审查。
-- 缺证据就先查。等待外部数据时按「阻塞与计划恢复」记录缺口。需要业务选择或建议修复时，按「巡检直接在原对话里商量」征询意见。
-- 收到看板或原 Codex 主会话对当前修复的明确同意，重新读 context，报 `repair_authorized`，在 `summary` 写明用户授权的具体范围及依据。用户只追问、要求补证或暂缓时，留在调查阶段。涉及持久化变更等特定授权时，按项目规则先取得相应同意。
-- `repair_authorized` 是阶段切换回执。成功后在同一回合立即重新读取 context，确认 `requestedAction` 已是 `work`，使用新的 `reportOpportunityId` 继续工作。其他调查结果按正常阶段报告结束本轮。
-
 ## 工作 `work`
 
-`work` 负责授权范围内的实现、处理 Review finding、发布、迁移、验证及合入后的后续工作。巡检修复核对 `repair_authorized`，合入后的工作核对 `integration_work_required` 与用户对当前操作的授权。普通任务按原任务授权推进。先从活动末尾确认本轮来源：存在最近的 `review_changes_requested` 或 `integration_work_required` 时，独立判断每条 finding 或后续工作依据；成立的问题完成修改，不适用的问题形成有证据的回复，需要新产品语义的问题汇报 `needs_input`。
+同一个主会话负责调查、实现、验证、处理审查意见、合入和发布。先看用户最近的决定、当前任务和最新一轮审查。能继续时直接做，普通进度在对话中说明。不要为了切换步骤结束回合，也不用单独登记授权、申请合入名额或等待其他任务交接。
 
-- 需要修改仓库时，按“连续任务工作区”定位或创建隔离工作树，让 `.worktrees/` 进入仓库自己的 `.git/info/exclude`，理解并整理已有现场，完成实现、验证和提交。汇报 `completed` 时提供 `workspacePath`、`baseCommit`、`candidateCommit` 和测试摘要。
-- 不修改仓库的发布、迁移或验证工作直接在受支持的目标边界执行并收集证据。汇报 `completed` 时提供实际验证摘要，不提交空 SHA 或虚构工作树。
-- 当前 Review finding 已由证据证明不适用时，可以保留原实现；在 `summary` 中记录反证。新的 `work_completed` 活动仍代表本轮可审查结果，Review 对话会重新判断。
+### 从当前问题继续
 
-## 审查 `review`
+- 巡检任务先只读调查。对照原始样本、业务预期和真实影响。误报或无需修复时用 `no_action` 给出依据后结束。值得修复时，说明原本的业务、问题和建议，等用户明确同意具体修复后才改代码、提交 MR。
+- 用户在原 Codex 会话或看板答复后，重新读取 context，按当前问题理解原话。已有授权内的操作直接继续。修复、合入、发布、历史数据处理各按用户同意的范围执行。历史任务先核对已有决定、合入和部署证据，跳过已做完的步骤。
+- `queued_reply` 表示看板已收下回复，正在等会话或项目容量。让 Codrive 自动送达，避免同一答复执行两次。计划等待时用户在原会话明确要求提前继续，可按原授权处理巡检工作并用最新身份提交结果。
+- 修改代码用隔离工作树，按项目规则完成测试、提交和推送。用 `needs_review` 一次提交候选和验证证据，等待独立审查。没有候选时，按任务需要送审实际成果，或在目标已经满足时直接完成。
+- 审查退回后独立判断每条 finding。成立的问题修复后重新送审，不适用的问题形成有证据的回复，交原审查会话复核。审查通过后回到主会话，继续原目标，避免重复送审未变化的候选。
 
-从当前任务正文、完整活动历史、当前绑定的 work 活动和实际交付物状态还原真实交付场景。work 活动有 `context.delivery.candidateCommit` 时独立审查该候选；没有候选时审查发布、迁移或验证证据，不要求 Git 提交。根据交付物性质检查目标是否完成、证据是否可信，以及明显回归、安全和数据风险。只有能通过受支持的使用方式触发并真实影响当前交付的问题才成为阻塞；纯理论可能性保留为非阻塞观察，不进入 `findings`。
+### 合入、验证和发布
 
-- 满足交付标准时汇报 `approved`。巡检修复的合入决定交给 `integrate` 阶段的主会话。其他任务明确约定在审查时征询合入意见时，按约定提交 `needs_input`，用户同意后再汇报 `approved`。当前 work 有候选时把审查时的主分支提交写入 `reviewedMainCommit`。无候选时只提供测试或业务验证证据。
-- 存在阻塞问题时汇报 `changes_requested`，`findings` 只列可操作问题。
-- 复审时读取执行者对 findings 的处理与反证，重新判断旧结论；当前没有阻塞问题时直接批准。
+1. 核对当前 MR、已审查的候选、最新目标分支、CI 和授权。缺少合入授权时说明影响并征询意见。若合入会自动发布生产，先取得对应授权。
+2. 同仓库其他任务可以同时推进。主线变化时先查最新状态，解决冲突并重新验证。候选发生实质变化时重新送审，授权范围有变化时向用户确认。已从外部合入时核实实际提交，跳过重复操作。已关闭未合入时核实原因，按用户决定取消或继续。
+3. 合入后核对实际部署的版本，再做集成测试。环境被其他部署覆盖时先查证本次变更是否在测，必要时重新验证。按仓库规则清理本任务临时工作树和分支。用户只要求集成测试时，说明生产状态并完成任务。
+4. 需要上线时核对发布授权。缺少授权就在原对话说明测试结果、上线范围和风险。已明确同意时，立即核对生产版本、目标提交和在途流水线，沿项目发布流程执行，跟踪部署、回归和实际业务结果。避免重复发版或带入未授权改动。
+5. 完成约定目标后用 `completed` 交付，写清验证结果和剩余边界。没有新的代码改动时，合入、发布和回归结果无需再走一次独立审查。
 
-## 合入 `integrate`
+## 独立审查 `review`
 
-根据当前绑定 work 的 `context.delivery` 判断本轮是否包含代码候选，并结合任务契约判断本轮结果之后整个任务是否结束。
+从任务正文、完整历史、用户确认和当前 `workActivityId` 对应的成果独立判断。代码工作审查 `context.delivery.candidateCommit` 对应的提交。没有候选时审查实际成果和证据。只把受支持的使用方式下真实影响当前交付的问题列为阻塞。复审结合原意见、主会话反馈和最新验证。
 
-巡检任务有代码候选时，合入和发布决定由主会话处理。在征询合入时、收到答复时和实际合入前，重新核实 MR 状态、已审查提交、CI、目标环境和用户授权。
-
-- MR 仍开放且缺少合入授权时，按「巡检直接在原对话里商量」询问，写明修复结果、验证、风险、MR 链接及合入影响。若合入会自动发布生产，须在触发前取得相应授权。
-- 已从外部合入时，核实合入提交和环境状态，跳过合入操作。已关闭且未合入时核实关闭原因，用户已决定停止则按取消流程收尾，仍有待处理事项时报告当前事实和真正待决的问题。用实际结果或更新后的决定替换过期的合入请求，勿再次发起原合入操作。
-- 合入后运行集成测试。若用户明确要求到此结束，报 `completed` 写清生产状态。若还需决定是否发布，测试通过后按「巡检直接在原对话里商量」询问，在原会话说明验证结果和发布影响。用户已明确授权发布时，在 `work_required` 中记录授权范围和合入证据。
-
-**巡检的 `work_required` 成功后，在当前回合继续。** 立即回读 context，确认同一 `attemptId` 已进入 `work`，使用新的 `reportOpportunityId` 执行后续工作。发布前核对授权覆盖的提交、线上版本和在跑的流水线，避免重复发布或带入其他改动。按项目流程执行发布、跟踪部署并做线上回归，取得结果后报 `completed` 交独立审查。需要补充决定时，按 `work` 规则显式报 `needs_input`。仅登记授权时，继续工作，勿以“已登记”结束回合。
-
-任务 JSON 中 `currentExecution.status` 为 `queued_reply` 时，看板已经收下答复，仍在等候调度。让 Codrive 自动把答复送回原会话，排队期间不要修改 Git、重复申请接手或催用户再次确认。收到答复后，按当时提问的范围核对最新 MR 和测试结果，区分追问与授权。
-
-用户直接在原 Codex 对话接手时检查 context。仅当 `source.kind` 为 `inspection`、`requestedAction` 为 `integrate` 且任务 JSON 的 `currentExecution.status` 为 `waiting_for_input` 或 `waiting_for_resume` 时，在修改 Git 或报告 `completed`、`work_required`、`needs_review` 之前，使用当前身份重新取得合入资格。核实外部已合入的结果也按此步骤办理。
-
-```text
-node <skill-directory>/scripts/codrive-task.mjs resume-integration <task-id> --json '{"attemptId":"<当前执行>","reportOpportunityId":"<当前机会>"}'
-```
-
-计划等待期间用户在原会话要求继续，或已从外部完成交付时，也按上述方式接手。成功后原定时唤醒结束，重新读取 context，使用新的机会继续。先核实已完成的合入、标签、部署和回归结果，跳过已交付步骤。仓库被占用时先等待，取得资格前不修改 Git。看板答复或已恢复的执行无需重复调用。等待用户答复时，答疑和暂缓可直接报 `needs_input` 或 `blocked`，决定停止时按取消流程处理。
-
-任务要求人工看效果时，先完成自测与独立代码审查，推送当前候选并通过项目已有方式提供可查看预览，在合入前征询意见并等待确认；问题中指明候选、查看方式和要确认的效果。有效确认后继续原执行，候选发生实质改动时重新判断受影响的验证与验收。远程用户需要能实际查看结果，本机 `localhost` 地址本身不构成可用预览。
-
-- 有候选时，检查主分支和人工改动，安全同步候选并自主解决可以判断的冲突，运行受影响测试。同步未改变候选语义时完成合入。仍在等待用户决定时保留工作树和分支。合入阶段结束前清理任务工作树和临时分支，用 `git worktree list` 与 `git branch --list` 确认清理结果。
-- 无候选时不执行 Git 合入或清理，只核实已经 Review 通过的业务结果。
-- 本轮结果已经满足整个任务时汇报 `completed`；有候选时同时提供 `mergedCommit`，无候选时提供实际核实证据。
-- 本轮已经合入或核实，但任务仍有发布、迁移、验证或代码工作时汇报 `work_required`，在 `summary` 中写清后续工作；本轮有候选时同时提供 `mergedCommit`。目标包含上线时，后续 `work` 使用项目既有发布 Skill、脚本或 CI，取得发布和线上业务核实证据后才完成整个任务。
-- 同步或冲突解决产生新的代码候选时，先不合入，汇报 `needs_review`，并提供 `workspacePath`、`baseCommit`、`candidateCommit` 和测试证据。该报告会形成新的 `work_completed` 活动并重新进入独立 Review。
-- 需要新的产品决策、外部凭据或权限时按本轮征询方式询问，保留所有现有内容。
+通过用 `approved`，需修改用 `changes_requested` 并附具体发现。两种结论都交回原主会话。审查会话不代替用户授权，也不执行合入和发布。
 
 ## 汇报契约
 
@@ -166,17 +136,14 @@ node <skill-directory>/scripts/codrive-task.mjs report <task-id> --json '<report
 node <skill-directory>/scripts/codrive-task.mjs project-report <project-id> --json '<report-json>'
 ```
 
-脚本在 Codrive 接受报告后输出 `ok: true`。任务报告同时回读刚写入的不可变活动并返回非空 `activityId` 和本次 `reportOpportunityId`；项目报告返回 `attemptId` 和 `outcome`。以进程退出码 `0`、`ok: true` 及对应回执字段作为提交成功依据。`repair_authorized` 和巡检的 `work_required` 是同回合阶段切换，按上文立即继续。其他报告成功后结束当前回合。HTTP、JSON、执行身份或回执验证失败时，脚本以非零状态退出并输出错误。
+脚本在 Codrive 接受报告后输出 `ok: true`。任务报告同时回读刚写入的不可变活动并返回非空 `activityId` 和本次 `reportOpportunityId`；项目报告返回 `attemptId` 和 `outcome`。以进程退出码 `0`、`ok: true` 及对应回执字段作为提交成功依据。报告成功后结束当前回合。HTTP、JSON、执行身份或回执验证失败时，脚本以非零状态退出并输出错误。
 
 每份工具报告包含刚刚读取的 `context` 返回的 `attemptId` 和非空 `reportOpportunityId`，以及当前阶段允许的 `outcome` 和简明 `summary`。直接原样使用这两个执行身份，不从 turn、活动或历史 context 推导。缺少任一身份时停止提交并重新读取 context。Codrive 将每个报告机会的首次成功报告追加为一条不可变活动；同一机会的完全相同报告幂等返回，不追加活动。各阶段同时提供后续流程依赖的事实：
 
-- `investigate` 结束用 `no_action`，用户已明确同意修复时用 `repair_authorized`。两者均在 `summary` 中写明依据，省略 Git 字段。
-- `work` 完成：代码工作提供 `workspacePath`、`baseCommit`、`candidateCommit`、`tests`；无代码工作提供实际验证证据，不携带 Git 字段。
-- `review` 通过：代码 work 提供 `reviewedMainCommit`、`tests`；无代码 work 提供实际审查证据。
-- `review` 退回：非空 `findings` 和已执行的验证。
-- `integrate` 完成：代码 work 提供 `mergedCommit`、`tests`；无代码 work 提供核实证据。
-- `integrate` 需要继续工作：`work_required`、清楚的后续工作摘要，以及代码 work 的 `mergedCommit`。
-- `integrate` 需要重审：新的 `workspacePath`、`baseCommit`、`candidateCommit` 和 `tests`。
+- `work` 的 `no_action` 写明无需处理的依据。
+- `work` 的 `needs_review` 写明送审内容。代码候选提供 `workspacePath`、`baseCommit`、`candidateCommit`、`tests`，不涉及代码时提供实际证据。
+- `review` 的 `approved` 提供审查证据，有代码时附 `reviewedMainCommit`。退回用 `changes_requested`，提供非空 `findings`。
+- `work` 的 `completed` 说明最终交付和测试结果。合入过代码时提供 `mergedCommit`，无需重复提交候选。
 - 通过工具征询时，提交 `needs_input`。简明的 `summary` 只用于历史索引，`question` 保留完整解释。
 
 `needs_input` 追加“请求决定”活动并保留当前执行和 `attemptId`，同时为用户回答后的结果轮换 `reportOpportunityId`。用户在看板或原 Codex 对话回答后，重新读取 context，使用同一个 `attemptId` 和当前 `reportOpportunityId` 汇报；历史请求继续保留在活动时间线中，`submittedActivityId` 仍指向当前决定活动，直到新结果写入。
@@ -186,7 +153,7 @@ node <skill-directory>/scripts/codrive-task.mjs project-report <project-id> --js
 根据恢复条件选择同一个 `blocked` outcome 的两种形式：
 
 - 恢复时间未知时提交普通 `blocked`，写清当前障碍。该执行结束，用户稍后通过 `retry` 创建新的 attempt。
-- 障碍具有明确恢复时间时提交计划 `blocked`，同时提供 `resumeAt` 和 `resumePrompt`。Codrive 保留当前 action、attempt、thread 和模型路由，到期并重新取得项目容量与合入资格后，在原对话继续同一执行。
+- 障碍具有明确恢复时间时提交计划 `blocked`，同时提供 `resumeAt` 和 `resumePrompt`。Codrive 保留当前 action、attempt、thread 和模型路由，到期并取得项目容量后，在原对话继续同一执行。
 
 `resumeAt` 使用可解析、处于未来且带 `Z` 或 UTC 偏移的 RFC 3339 绝对时间。用户使用自然语言表达时间时，先读取当前会话的时区上下文，将它解析为带偏移的绝对时间再提交；信息不足且不同解释会改变恢复时刻时，使用 `needs_input` 确认。
 
@@ -218,14 +185,14 @@ node <skill-directory>/scripts/codrive-task.mjs project-report <project-id> --js
 
 两种路径都提供具体取消理由：`user_confirmed` 概括用户同意的范围和原因，`agent_decision` 写明支持直接取消的可观察事实。取消命令成为当前阶段的最后一个副作用，终态任务无需再提交阶段报告。
 
-代码 work 完成报告格式：
+提交代码审查的报告格式：
 
 ```json
 {
   "attemptId": "attempt-id",
   "reportOpportunityId": "report-opportunity-id",
-  "outcome": "completed",
-  "summary": "完成内容",
+  "outcome": "needs_review",
+  "summary": "送审内容",
   "workspacePath": "/absolute/worktree/path",
   "baseCommit": "base-commit-sha",
   "candidateCommit": "commit-sha",

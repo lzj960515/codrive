@@ -190,7 +190,7 @@ describe("external work registration", () => {
       outcome: "needs_input", summary: "订单未同步", question: "是否修复？",
     });
     await workflow.completeTurn(first, execution.attemptId, execution.turnId!);
-    expect((await store.findTask(third))?.task.status).toBe("investigating");
+    expect((await store.findTask(third))?.task.status).toBe("working");
     expect(projectExecutor.started).toHaveLength(0);
   });
 

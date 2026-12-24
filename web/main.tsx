@@ -454,6 +454,10 @@ function Header({
   );
 }
 
+const cardTime = new Intl.DateTimeFormat("zh-CN", {
+  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+});
+
 function Board({ snapshot, filters, change }: { snapshot: Snapshot; filters: Filters; change: Change }) {
   const [includeEmpty, setIncludeEmpty] = useState(false);
   const [sort, setSort] = useState<Record<string, TerminalTaskSortDirection | null>>({
@@ -504,7 +508,7 @@ function Board({ snapshot, filters, change }: { snapshot: Snapshot; filters: Fil
       <div className="board-scroll">
         {!tasks.length && <div className="empty">这里还没有任务</div>}
         {taskBoardLayout.columns.map(([key, title]) => {
-          const rows = tasks.filter((t) => taskBoardColumn(t.status) === key);
+          const rows = tasks.filter((t) => taskBoardColumn(t.displayStatus) === key);
           if (!rows.length && !includeEmpty) return null;
           const terminal = key === "done" || key === "cancelled";
           const visible = terminal
@@ -535,29 +539,19 @@ function Board({ snapshot, filters, change }: { snapshot: Snapshot; filters: Fil
                   const note =
                     task.cancellation?.reason ||
                     task.milestoneWait?.summary ||
-                    task.integrationWait?.message ||
+                    task.progress ||
                     task.scheduledResume?.reason ||
                     task.description;
-                  const status = task.noAction
-                    ? "无需处理"
-                    : label(
-                        task.executionStatus === "retry_scheduled" ||
-                          task.executionStatus === "waiting_for_resume"
-                          ? task.executionStatus
-                          : task.displayStatus
-                      );
+                  const status = task.noAction ? "无需处理" : label(task.displayStatus);
                   return (
-                    <button
-                      className="task-card"
-                      key={task.id}
-                      data-task={task.id}
-                      onClick={() => change({ task: task.id })}
-                    >
+                    <article className="task-card" key={task.id} data-status={task.displayStatus}>
                       <span>
-                        <em>#{task.order}</em>
+                        <em>{task.business || "#" + task.order}</em>
                         {status}
                       </span>
-                      <strong>{task.title}</strong>
+                      <button data-task={task.id} onClick={() => change({ task: task.id })}>
+                        {task.title}
+                      </button>
                       {note && <p>{note}</p>}
                       {task.milestoneTitle && (
                         <small>
@@ -565,8 +559,23 @@ function Board({ snapshot, filters, change }: { snapshot: Snapshot; filters: Fil
                           {task.milestoneTitle}
                         </small>
                       )}
-                      <time dateTime={task.updatedAt}>{formatTime(task.updatedAt)}</time>
-                    </button>
+                      <footer>
+                        {task.scheduledResume ? (
+                          <time dateTime={task.scheduledResume.resumeAt} title={formatTime(task.scheduledResume.resumeAt)}>
+                            {cardTime.format(new Date(task.scheduledResume.resumeAt))} 继续
+                          </time>
+                        ) : (
+                          <time dateTime={task.updatedAt} title={formatTime(task.updatedAt)}>
+                            {cardTime.format(new Date(task.updatedAt))}
+                          </time>
+                        )}
+                        {task.threadId && (
+                          <a href={"codex://threads/" + encodeURIComponent(task.threadId)}>
+                            打开对话 <ArrowUpRight />
+                          </a>
+                        )}
+                      </footer>
+                    </article>
                   );
                 })}
                 {!rows.length && <p className="empty-lane">暂无任务</p>}

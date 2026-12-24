@@ -10,8 +10,8 @@ import { testModelRouting } from "../support/recording-executors.js";
 
 const now = "2026-08-28T04:00:00.000Z";
 
-describe("task lifecycle v4", () => {
-  it("routes every reviewed work result through work, review, and integrate", () => {
+describe("work and review", () => {
+  it("returns control to the main conversation after every independent review", () => {
     const startedWork = start(task("work"), "attempt_work_1", "report_work_1");
     expect(startedWork).toMatchObject({
       status: "working",
@@ -19,7 +19,7 @@ describe("task lifecycle v4", () => {
     });
 
     const reportedWork = apply(startedWork, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Verified the external release without changing code",
     });
     expect(reportedWork).toMatchObject({
@@ -72,48 +72,24 @@ describe("task lifecycle v4", () => {
       },
     );
     expect(approved).toMatchObject({
-      status: "integrating",
-      requestedAction: "integrate",
-      workActivityId: "activity_work_2",
-    });
-
-    const moreWork = apply(
-      start(approved, "attempt_integrate_1", "report_integrate_1"),
-      {
-        outcome: "work_required",
-        summary: "The merge is complete but deployment verification remains",
-        mergedCommit: "candidate",
-      },
-    );
-    expect(moreWork).toMatchObject({
       status: "working",
       requestedAction: "work",
       workActivityId: "activity_work_2",
     });
-
-    const finalWork = apply(
-      start(moreWork, "attempt_work_3", "report_work_3"),
-      {
-        outcome: "completed",
-        summary: "Deployment verification passed without another code change",
-      },
-    );
-    const finalApproved = apply(
-      start(finalWork, "attempt_review_3", "report_review_3"),
-      { outcome: "approved", summary: "Approved the verification" },
-    );
-    const completed = apply(
-      start(finalApproved, "attempt_integrate_2", "report_integrate_2"),
-      { outcome: "completed", summary: "The whole task is complete" },
-    );
+    const delivery = start(approved, "attempt_delivery", "report_delivery");
+    expect(delivery.currentExecution?.action).toBe("work");
+    expect(delivery.currentExecution?.workActivityId).toBeUndefined();
+    const completed = apply(delivery, {
+      outcome: "completed", summary: "Merged and verified", mergedCommit: "merged",
+    });
     expect(completed).toMatchObject({ status: "done", requestedAction: null });
   });
 
-  it("records work ownership for ordinary work and integrate-produced candidates", () => {
+  it("records work ownership for ordinary work and revised candidates", () => {
     const ordinary = createTaskReportActivity({
       activityId: "activity_work",
       projectId: "project_1",
-      action: "work" as never,
+      action: "work",
       report: report("attempt_work", "report_work", {
         outcome: "completed",
         summary: "Implemented",
@@ -132,9 +108,9 @@ describe("task lifecycle v4", () => {
     const integrationCandidate = createTaskReportActivity({
       activityId: "activity_integration_candidate",
       projectId: "project_1",
-      action: "integrate",
+      action: "work",
       report: report("attempt_integrate", "report_integrate", {
-        outcome: "needs_review" as never,
+        outcome: "needs_review",
         summary: "Conflict resolution produced a new candidate",
         workspacePath: "/workspace/task",
         baseCommit: "main",
@@ -143,7 +119,7 @@ describe("task lifecycle v4", () => {
       workActivityId: "activity_work",
       threadId: "thread_work",
       occurredAt: now,
-    } as never);
+    });
     expect(integrationCandidate).toMatchObject({
       type: "work_completed",
       workActivityId: "activity_integration_candidate",

@@ -35,7 +35,6 @@ const task: Detail["task"] = {
   milestoneId: null,
   milestoneTitle: null,
   milestoneWait: null,
-  integrationWait: null,
   taskDocumentPath: null,
   modelRouting: null,
   executionStatus: "running",
@@ -122,6 +121,8 @@ it("里程碑只展示关联任务，多个未决问题共用一个负责人答�
     milestoneId: id,
     title: "关联 " + n,
     noAction: false,
+    progress: null,
+    threadId: null,
     terminalAt: null,
     scheduledResume: null,
   }));

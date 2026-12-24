@@ -41,7 +41,7 @@ React 入口在 `web/main.tsx`。本机 HTTP 服务返回入口页和构建后�
 4. 同一范围的连续事件合并读取。当前项目的普通变更仅刷新快照，选中任务的版本变化才重新加载巡检正文。日报登记事件携带 `inspectionDate`，无发现的日报也会通知页面。断线恢复后重建订阅并重新读取可见范围。切换项目或任务时中止旧请求。
 5. 任务列表和阅读区独立滚动。相同问题保留输入和焦点，切换问题时按任务与报告机会区分。回复直接调用 `decision.reply`。
 
-服务启动时，`ProjectStore` 利用已有快照恢复和事件读取建立项目目录、任务归属及活动索引。成功保存后更新内存索引，重启从原 JSON 文件重建。索引不落盘。项目列表和任务详情使用[同一套合入排队规则](milestones.md#合入按实际仓库排队)，只从内存索引核对同一 Git 主仓库的合入执行。存量数据沿用原格式。
+服务启动时，`ProjectStore` 利用已有快照恢复和事件读取建立项目目录、任务归属及活动索引。成功保存后更新内存索引，重启从原 JSON 文件重建。索引不落盘。看板从内存活动索引读取最近一条记录，展示短摘要与会话入口。完整证据在详情中读取。六列按实际执行情况归类，等待启动的工作会展示具体等待原因。
 
 ## Failure behavior
 
@@ -80,6 +80,6 @@ The App Server gateway returns only the thread status, in-progress turn IDs, the
 
 A persisted thread can be `notLoaded` after an App Server restart or unload even though `thread/read(includeTurns: true)` returns its turns. That status is conclusive only when the exact saved turn is terminal and no turn is active; `active`, `systemError`, missing turns, and any active-turn conflict remain uncertain.
 
-Recovery is serialized by `WorkflowEngine`. Immediately before resuming, it compares the project, task, action, attempt, execution status, thread, and turn, then verifies that the project is unarchived, active, and running, its concurrency limit still covers the execution, and no other task owns the repository integration lease. A failed check leaves the current execution untouched. A successful check reuses the persisted conversation, attempt, action, and model route, starts at most one new turn, and records the existing `execution_recovered` lifecycle activity.
+Recovery is serialized by `WorkflowEngine`. Immediately before resuming, it compares the project, task, action, attempt, execution status, thread, and turn, then verifies that the project is unarchived, active, and running, its concurrency limit still covers the execution. A failed check leaves the current execution untouched. A successful check reuses the persisted conversation, attempt, action, and model route, starts at most one new turn, and records the existing `execution_recovered` lifecycle activity.
 
 Planned waits, model retry waits, user decisions, blocked or cancelled tasks, terminal executions, paused projects, and archived projects never enter silence recovery. Stopping the service removes lifecycle, Store, and timer subscriptions; the next service start creates fresh observation windows.

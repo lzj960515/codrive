@@ -10,7 +10,6 @@ import {
   RecoveryManager,
 } from "../../src/application/recovery-manager.js";
 import { ExecutionActivityBridge } from "../../src/application/execution-activity-bridge.js";
-import { integrationWaits } from "../../src/application/integration-lease.js";
 import { WorkflowEngine } from "../../src/application/workflow-engine.js";
 import type {
   CodexTurnSnapshot,
@@ -190,7 +189,7 @@ describe("RecoveryManager", () => {
     expect(activities.map(a => [a.type, a.evidence?.question])).toEqual([
       ["decision_requested", explanation], ["decision_requested", expanded],
     ]);
-    expect((await restored.findTask(id))!.task.requestedAction).toBe("investigate");
+    expect((await restored.findTask(id))!.task.requestedAction).toBe("work");
     expect(taskDispatcher.reminders).toHaveLength(0);
   });
 
@@ -253,7 +252,7 @@ describe("RecoveryManager", () => {
       taskId,
       attemptId: work.attemptId,
       reportOpportunityId: requiredReportOpportunity(work),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Release evidence is ready for review.",
     });
     await workflow.completeTurn(taskId, work.attemptId, work.turnId!);
@@ -275,10 +274,10 @@ describe("RecoveryManager", () => {
     });
 
     expect((await store.findTask(taskId))!.task).toMatchObject({
-      status: "integrating",
-      requestedAction: "integrate",
+      status: "working",
+      requestedAction: "work",
       currentExecution: {
-        action: "integrate",
+        action: "work",
         status: "running",
       },
     });
@@ -886,7 +885,7 @@ describe("RecoveryManager", () => {
       taskId,
       attemptId: execution.attemptId,
       reportOpportunityId: requiredReportOpportunity(resumedExecution),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Implemented after startup resumed the wait",
       workspacePath: "/workspace/game/.worktrees/loop",
       candidateCommit: "candidate_after_restart",
@@ -904,7 +903,7 @@ describe("RecoveryManager", () => {
     expect(reportActivities).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: blockedActivityId, outcome: "blocked" }),
-        expect.objectContaining({ outcome: "completed" }),
+        expect.objectContaining({ outcome: "needs_review" }),
       ]),
     );
     recovery.stop();
@@ -1205,7 +1204,7 @@ describe("RecoveryManager", () => {
         taskId,
         attemptId: before.attemptId,
         reportOpportunityId: requiredReportOpportunity(after),
-        outcome: "completed",
+        outcome: "needs_review",
         summary: "Completed after service recovery",
         workspacePath: "/workspace/game/.worktrees/task",
         candidateCommit: "candidate_after_recovery",
@@ -1425,7 +1424,7 @@ describe("RecoveryManager", () => {
       taskId,
       attemptId: work.attemptId,
       reportOpportunityId: requiredReportOpportunity(work),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Release evidence is ready for review.",
     });
     await workflow.completeTurn(taskId, work.attemptId, work.turnId!);
@@ -1448,9 +1447,9 @@ describe("RecoveryManager", () => {
       await startupRecovery.start();
 
       expect((await store.findTask(taskId))!.task).toMatchObject({
-        status: "integrating",
-        requestedAction: "integrate",
-        currentExecution: { action: "integrate", status: "running" },
+        status: "working",
+        requestedAction: "work",
+        currentExecution: { action: "work", status: "running" },
       });
       expect(taskDispatcher.resumed).toHaveLength(0);
     } finally {
@@ -1711,101 +1710,34 @@ describe("RecoveryManager", () => {
     activityBridge.close();
   });
 
-  it("requires the repository integration lease before resuming a silent integrate turn", async () => {
-    const observedAt = new Date("2026-08-03T00:00:00.000Z");
+  it("两个项目共用仓库时，一个任务工作中仍可恢复另一个任务的中断回合", async () => {
     const found = (await store.findTask(taskId))!;
-    const workActivityId = "activity-integration-lease-work";
-    await appendWorkActivity(store, found.project.id, found.task.id, workActivityId);
-    const integrationExecution = {
-      ...found.task.currentExecution!,
-      action: "integrate" as const,
-      workActivityId,
-    };
-    await store.saveTask(found.project.id, {
-      ...found.task,
-      status: "integrating",
-      requestedAction: "integrate",
-      workActivityId,
-      currentExecution: integrationExecution,
-    });
-    const competing = await store.createProject({
-      name: "Competing integration",
+    const other = await store.createProject({
+      name: "Competing delivery",
       repositoryPath: found.project.repositoryPath,
       defaultBranch: "main",
       productDocument: "# Competing\n",
-      tasks: [{ title: "Integrate", description: "Integrate", acceptanceCriteria: [] }],
+      tasks: [{ title: "Deliver", description: "Deliver", acceptanceCriteria: [] }],
     });
-    const competingWorkActivityId = "activity-competing-integration-work";
-    await appendWorkActivity(
-      store,
-      competing.project.id,
-      competing.tasks[0]!.id,
-      competingWorkActivityId,
-    );
-    await store.saveTask(competing.project.id, {
-      ...competing.tasks[0]!,
-      status: "integrating",
-      requestedAction: "integrate",
-      workActivityId: competingWorkActivityId,
+    const execution = found.task.currentExecution!;
+    await store.saveTask(other.project.id, {
+      ...other.tasks[0]!,
+      status: "working",
+      requestedAction: "work",
       currentExecution: {
-        ...integrationExecution,
+        ...execution,
         attemptId: "attempt-competing",
         threadId: "thread-competing",
         turnId: "turn-competing",
-        workActivityId: competingWorkActivityId,
       },
     });
-    const activityBridge = new ExecutionActivityBridge({
-      store,
-      now: () => observedAt,
-    });
-    await activityBridge.initialize(observedAt);
-    const silentRecovery = new RecoveryManager(store, workflow, notifications, {
-      activityBridge,
-    });
-    notifications.turnSnapshot = coherentSnapshot(
-      integrationExecution.turnId!,
-      "interrupted",
-    );
-    const suppressed: string[] = [];
-    store.subscribe((event) => {
-      if (event.type === "recovery.execution_suppressed" && event.reason) {
-        suppressed.push(event.reason);
-      }
-    });
-
-    await silentRecovery.recoverSilentTaskExecutions(
-      new Date("2026-08-03T00:10:00.000Z"),
-    );
-
-    expect(taskDispatcher.resumed).toEqual([]);
-    expect(suppressed).toContain("repository_integration_unavailable");
-    const second = (await store.findTask(competing.tasks[0]!.id))!.task;
     await workflow.resumeTaskAfterInterruption({
-      projectId: second.projectId, taskId: second.id, action: "integrate",
-      attemptId: "attempt-competing", threadId: "thread-competing", turnId: "turn-competing",
-      executionStatus: "running",
+      projectId: found.project.id, taskId, action: "work", attemptId: execution.attemptId,
+      threadId: execution.threadId!, turnId: execution.turnId!, executionStatus: "running",
     });
-    expect(taskDispatcher.resumed).toHaveLength(0);
-    const { turnId: _turn, ...execution } = second.currentExecution!;
-    await store.saveTask(second.projectId, {
-      ...second, currentExecution: { ...execution, status: "pending" },
-    });
-    await workflow.recoverTask(second.id, execution.attemptId);
-    expect(taskDispatcher.resumed).toHaveLength(0);
-    // 两个旧项目都停在用户确认时，最早的一项仍能接受回复。
-    const first = (await store.findTask(taskId))!.task;
-    for (const [index, task] of [first, second].entries()) {
-      await store.saveTask(task.projectId, {
-        ...task, status: "waiting_for_input",
-        currentExecution: { ...task.currentExecution!, status: "waiting_for_input",
-          startedAt: new Date(observedAt.getTime() + index).toISOString() },
-      });
-    }
-    const waits = await integrationWaits(store);
-    expect(waits.has(first.id)).toBe(false);
-    expect(waits.get(second.id)?.id).toBe(first.id);
-    activityBridge.close();
+    expect(taskDispatcher.resumed.map(r => r.threadId)).toEqual([execution.threadId]);
+    expect((await store.findTask(taskId))!.task.currentExecution!.turnId).not.toBe(execution.turnId);
+    expect((await store.findTask(other.tasks[0]!.id))!.task.currentExecution!.turnId).toBe("turn-competing");
   });
 
   it("allows only one competing silence scan to resume the exact failed turn", async () => {
@@ -2134,7 +2066,7 @@ describe("RecoveryManager", () => {
       taskId,
       attemptId: started.currentExecution!.attemptId,
       reportOpportunityId: requiredReportOpportunity(started.currentExecution!),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Implemented",
       workspacePath: "/workspace/game/.worktrees/loop",
       candidateCommit: "abc123",
@@ -2161,7 +2093,7 @@ describe("RecoveryManager", () => {
       ]);
   });
 
-  it("leaves an idle project without an active planning execution", async () => {
+  it("保留历史合入记录的已完成项目维持空闲", async () => {
     const idleStore = new ProjectStore(
       await mkdtemp(join(tmpdir(), "codrive-idle-recovery-")),
     );

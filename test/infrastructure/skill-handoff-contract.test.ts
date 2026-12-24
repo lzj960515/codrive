@@ -68,7 +68,8 @@ describe("non-execution Skill handoff", () => {
     expect(task).toContain("受支持的使用方式");
     expect(task).toContain("真实影响当前交付");
     expect(task).toContain("## 工作 `work`");
-    expect(task).toContain("`work_required`");
+    expect(task).toContain("`needs_review`");
+    expect(task).not.toContain("resume-integration");
     expect(task).toContain("没有候选时");
     expect(task).not.toContain("## 开发 `develop`");
     expect(task).not.toContain("## 返工 `rework`");

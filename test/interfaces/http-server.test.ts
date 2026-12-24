@@ -332,7 +332,7 @@ describe("HTTP API", () => {
       reportOpportunityId: `report_opportunity_${report.attemptId}_${report.outcome}`,
       ...report,
     };
-    const workActivityId = ["review", "integrate"].includes(action)
+    const workActivityId = action === "review"
       ? (await store.listTaskActivities(projectId, currentReport.taskId))
           .filter(({ type }) => type === "work_completed")
           .at(-1)?.id
@@ -2298,42 +2298,28 @@ describe("HTTP API", () => {
     expect(page.body).not.toContain("The flight loop is implemented");
   });
 
-  it("看板和详情只显示当前成果所属仓库的合入等待", async () => {
-    const add = (repositoryPath: string, titles: string[]) => store.createProject({
-      name: repositoryPath, repositoryPath, defaultBranch: "main", productDocument: "# Test\n",
-      tasks: titles.map(title => ({ title, description: title, acceptanceCriteria: [] })),
+  it("巡检卡片只读最新进度，区分无需处理和交付完成", async () => {
+    const { project, tasks } = await store.createProject({
+      name: "workspace", repositoryPath: "/workspace", defaultBranch: "main", productDocument: "# Test\n",
+      tasks: ["无需处理", "已交付"].map((title) => ({
+        title, description: title, acceptanceCriteria: [],
+        source: { kind: "inspection" as const, requestId: "2026-12-24" },
+      })),
     });
-    const workspace = await add("/workspace", ["EX 评论", "Creator 卡片"]);
-    const other = await add("/workspace/apps/ex", ["EX 监控"]);
-    const owner = other.tasks[0]!;
-    await store.saveTask(owner.projectId, {
-      ...owner, requestedAction: "integrate", status: "integrating", workActivityId: "ex-result",
-      currentExecution: {
-        action: "integrate", status: "pending", attemptId: "ex-owner", workActivityId: "ex-result",
-        reportOpportunityId: "ex-report", startedAt: owner.createdAt, modelRouting: testModelRouting(),
-      },
-    });
-    for (const [i, task] of workspace.tasks.entries()) {
-      const activity = createTaskReportActivity({
-        activityId: "work_" + task.id, action: "work", projectId: task.projectId,
-        repositoryPath: i === 0 ? "/workspace/apps/ex" : "/workspace/apps/creator",
-        occurredAt: task.createdAt, report: { taskId: task.id, attemptId: "work_" + i, outcome: "completed",
-          reportOpportunityId: "op_" + i, summary: "已完成", candidateCommit: "abc" },
-      });
-      await store.appendEvent({ schemaVersion: 1, eventId: "event_" + i, type: "task.activity_recorded",
-        projectId: task.projectId, taskId: task.id, occurredAt: task.createdAt, data: { activity } });
-      await store.saveTask(task.projectId, {
-        ...task, status: "integrating", requestedAction: "integrate", workActivityId: activity.id,
-      });
+    for (const [i, task] of tasks.entries()) {
+      await appendTaskReportActivity(project.id, "work", {
+        taskId: task.id, attemptId: task.id, outcome: i === 0 ? "no_action" : "completed",
+        summary: i === 0 ? "符合原有约定" : "**[修复](https://example.com/1)** 已生效",
+        tests: "only in detail",
+      }, "main-" + i);
+      await store.saveTask(project.id, { ...task, status: "done", requestedAction: null });
     }
-    const read = async (url: string) => (await server.inject({ url, headers: { "x-codrive-token": "secret" } })).json();
-    const expected = [{ integrationWait: { taskId: owner.id } }, { integrationWait: null }];
-    for (const prefix of ["/api/board/projects/", "/api/projects/"]) {
-      expect((await read(prefix + workspace.project.id)).tasks).toMatchObject(expected);
-    }
-    for (const [i, task] of workspace.tasks.entries()) {
-      expect((await read("/api/tasks/" + task.id)).task).toMatchObject(expected[i]!);
-    }
+    const board = await server.inject({ url: "/api/board/projects/" + project.id, headers: { "x-codrive-token": "secret" } });
+    expect(board.json().tasks).toMatchObject([
+      { noAction: true, progress: "符合原有约定", threadId: "main-0" },
+      { noAction: false, progress: "修复 已生效", threadId: "main-1" },
+    ]);
+    expect(board.body).not.toContain("only in detail");
   });
 
   it("同一工作阶段区分原会话尚未接通、桌面接手和实际运行", async () => {
@@ -2343,7 +2329,7 @@ describe("HTTP API", () => {
     });
     const task = tasks[0]!;
     for (const [status, displayStatus] of [
-      ["pending", "waiting_for_conversation"], ["awaiting_report", "awaiting_report"], ["running", "working"],
+      ["pending", "waiting_for_conversation"], ["retry_scheduled", "retry_scheduled"], ["awaiting_report", "awaiting_report"], ["running", "working"],
     ] as const) {
       await store.saveTask(project.id, {
         ...task, status: "working", requestedAction: "work",
@@ -2360,134 +2346,6 @@ describe("HTTP API", () => {
     }
   });
 
-  it("shows an integrate candidate waiting for the repository lease", async () => {
-    const leaseOwner = await store.createProject({
-      name: "Influencer migration I2.2",
-      repositoryPath: "/workspace/social-analysis",
-      defaultBranch: "main",
-      productDocument: "# Influencer migration I2.2\n",
-      tasks: [
-        {
-          title: "I2.2 migrate influencer reads",
-          description: "Migrate the shared read path",
-          acceptanceCriteria: [],
-        },
-      ],
-    });
-    const waitingProject = await store.createProject({
-      name: "Influencer migration I2.3",
-      repositoryPath: "/workspace/social-analysis",
-      defaultBranch: "main",
-      productDocument: "# Influencer migration I2.3\n",
-      tasks: [
-        {
-          title: "I2.3 add Store-safe analytics",
-          description: "Add the Store-scoped analytics views",
-          acceptanceCriteria: [],
-        },
-      ],
-    });
-    const ownerTask = leaseOwner.tasks[0]!;
-    const waitingTask = waitingProject.tasks[0]!;
-    await store.saveTask(leaseOwner.project.id, {
-      ...ownerTask,
-      status: "waiting_for_input",
-      requestedAction: "integrate",
-      workActivityId: "activity_i2_2_work",
-      currentExecution: {
-        attemptId: "attempt_i2_2",
-        reportOpportunityId: "report_opportunity_i2_2",
-        action: "integrate",
-        status: "waiting_for_input",
-        workActivityId: "activity_i2_2_work",
-        startedAt: "2026-08-30T00:00:00.000Z",
-        modelRouting: testModelRouting(),
-      },
-    });
-    await store.saveTask(waitingProject.project.id, {
-      ...waitingTask,
-      status: "integrating",
-      requestedAction: "integrate",
-      workActivityId: "activity_i2_3_work",
-    });
-
-    const board = await server.inject({
-      method: "GET",
-      url: "/api/board",
-      headers: { "x-codrive-token": "secret" },
-    });
-    const detail = await server.inject({
-      method: "GET",
-      url: `/api/tasks/${waitingTask.id}`,
-      headers: { "x-codrive-token": "secret" },
-    });
-    const waitingBoardTask = board
-      .json()
-      .flatMap(({ tasks }: ProjectSnapshot) => tasks)
-      .find(({ id }: { id: string }) => id === waitingTask.id);
-
-    expect(waitingBoardTask).toMatchObject({
-      status: "integrating",
-      requestedAction: "integrate",
-      executionStatus: null,
-      displayStatus: "waiting_for_integration",
-      integrationWait: {
-        taskId: ownerTask.id,
-        taskTitle: "I2.2 migrate influencer reads",
-        message:
-          "「I2.2 migrate influencer reads」完成合入后，本任务将自动开始合入。",
-      },
-    });
-    expect(detail.json().task).toMatchObject({
-      id: waitingTask.id,
-      displayStatus: "waiting_for_integration",
-      integrationWait: {
-        taskId: ownerTask.id,
-        taskTitle: "I2.2 migrate influencer reads",
-        message:
-          "「I2.2 migrate influencer reads」完成合入后，本任务将自动开始合入。",
-      },
-    });
-
-    await store.saveTask(waitingProject.project.id, {
-      ...waitingTask,
-      status: "integrating",
-      requestedAction: "integrate",
-      workActivityId: "activity_i2_3_work",
-      currentExecution: {
-        attemptId: "attempt_i2_3",
-        reportOpportunityId: "report_opportunity_i2_3",
-        action: "integrate",
-        status: "running",
-        workActivityId: "activity_i2_3_work",
-        startedAt: "2026-08-31T00:00:00.000Z",
-        modelRouting: testModelRouting(),
-      },
-    });
-
-    const startedBoard = await server.inject({
-      method: "GET",
-      url: `/api/board/projects/${waitingProject.project.id}`,
-      headers: { "x-codrive-token": "secret" },
-    });
-    const startedDetail = await server.inject({
-      method: "GET",
-      url: `/api/tasks/${waitingTask.id}`,
-      headers: { "x-codrive-token": "secret" },
-    });
-
-    expect(startedBoard.json().tasks[0]).toMatchObject({
-      displayStatus: "integrating",
-      integrationWait: null,
-      executionStatus: "running",
-    });
-    expect(startedDetail.json().task).toMatchObject({
-      displayStatus: "integrating",
-      integrationWait: null,
-      executionStatus: "running",
-    });
-  });
-
   it("keeps current and historical task conversations attached to their lifecycle owners", async () => {
     const created = await registerProject();
     const task = created.tasks[0]!;
@@ -2498,7 +2356,9 @@ describe("HTTP API", () => {
       {
         taskId: task.id,
         attemptId: "attempt_develop",
-        outcome: "completed",
+        outcome: "needs_review",
+        candidateCommit: "candidate",
+        workspacePath: "/workspace/worktree",
         summary: "Development completed",
       },
       "development_thread",
@@ -2532,7 +2392,7 @@ describe("HTTP API", () => {
     );
     await appendTaskReportActivity(
       created.project.id,
-      "integrate",
+      "work",
       {
         taskId: task.id,
         attemptId: "attempt_historical_decision",
@@ -2545,7 +2405,7 @@ describe("HTTP API", () => {
     );
     await appendTaskReportActivity(
       created.project.id,
-      "integrate",
+      "work",
       {
         taskId: task.id,
         attemptId: "attempt_historical_decision",
@@ -2570,7 +2430,7 @@ describe("HTTP API", () => {
     );
     await appendTaskReportActivity(
       created.project.id,
-      "integrate",
+      "work",
       {
         taskId: task.id,
         attemptId: "attempt_current_decision",
@@ -2584,15 +2444,14 @@ describe("HTTP API", () => {
     await store.saveTask(created.project.id, {
       ...task,
       status: "waiting_for_input",
-      requestedAction: "integrate",
-      workActivityId: "activity_attempt_develop_completed",
+      requestedAction: "work",
+      workActivityId: "activity_attempt_develop_needs_review",
       currentExecution: {
         attemptId: "attempt_current_decision",
         reportOpportunityId:
           "report_opportunity_attempt_current_decision_needs_input",
-        action: "integrate",
+        action: "work",
         status: "waiting_for_input",
-        workActivityId: "activity_attempt_develop_completed",
         threadId: "development_thread",
         submittedActivityId: "activity_attempt_current_decision_needs_input",
         startedAt: "2026-08-03T06:00:00.000Z",
@@ -2609,7 +2468,7 @@ describe("HTTP API", () => {
 
     expect(response.statusCode).toBe(200);
     expect(detail.task.currentExecution).toMatchObject({
-      action: "integrate",
+      action: "work",
       status: "waiting_for_input",
       threadId: "development_thread",
     });

@@ -145,7 +145,9 @@ node <skill-directory>/scripts/codrive-control.mjs task-control <task-id> cancel
 
 模型容量失败会在原 attempt 和原对话中按 5 秒、10 秒、20 秒自动重试三次，然后切换到 fallback 模型继续恢复。Fallback 同样重试三次；全部耗尽后任务才进入 `blocked`。此时任务级 `retry` 创建新的 attempt。`waiting_for_input` 可从看板或原任务对话回复，已有 Slack 待决定消息仍可答复。Codex 在原会话继续同一个 attempt，通过 `$codrive-task` 汇报。
 
-`waiting_for_resume` 是计划等待：保留原阶段、attempt、thread、模型路由和 AI 编写的 `resumePrompt` 检查点，同时释放项目容量与 integrate 的仓库资格。`continue` 提前继续同一执行；`reschedule` 通过唯一的 `--json` 参数接收新的未来 RFC 3339 绝对时间：
+`work` 主会话处理调查、修复、合入和发布，`review` 只负责独立审查。看板已接受的 `queued_reply` 在有容量且原会话空闲后自动送达。无需用户再次提交。同仓库其他任务不影响回复和调度。
+
+`waiting_for_resume` 是计划等待：保留原阶段、attempt、thread、模型路由和 AI 编写的 `resumePrompt` 检查点，同时释放项目容量。`continue` 提前继续同一执行；`reschedule` 通过唯一的 `--json` 参数接收新的未来 RFC 3339 绝对时间：
 
 ```json
 {
@@ -157,7 +159,7 @@ node <skill-directory>/scripts/codrive-control.mjs task-control <task-id> cancel
 node <skill-directory>/scripts/codrive-control.mjs task-control <task-id> reschedule --json '{"resumeAt":"2026-08-13T18:30:00+08:00"}'
 ```
 
-重新安排只改变恢复时间；提前继续和到期恢复都会先重新取得当前项目容量与仓库合入资格，再在原对话启动唯一的新 turn。项目暂停会保留等待，恢复项目后处理已经到期的任务。
+重新安排只改变恢复时间；提前继续和到期恢复都会先重新取得当前项目容量，再在原对话启动唯一的新 turn。项目暂停会保留等待，恢复项目后处理已经到期的任务。
 
 ## 修改未开始任务
 

@@ -103,24 +103,29 @@ svg.lucide { width:17px; height:17px; flex:none; stroke-width:1.8 }
 .board-toolbar { font-size:13px; padding:14px 25px; color:var(--muted); flex-wrap:wrap; gap:16px }
 .board-toolbar select { padding:6px 10px; background:white; border:1px solid var(--line); border-radius:8px; max-width:100% }
 .board-scroll { overflow:auto; flex:1; display:flex; min-height:0; gap:15px; padding:18px; background:#f5f7f6; border-top:1px solid var(--line) }
-.lane { display:flex; flex-direction:column; flex:1 0 clamp(238px,19vw,288px); max-width:420px; min-height:0 }
+.lane { display:flex; flex-direction:column; flex:1 0 212px; min-width:0; max-width:420px; min-height:0 }
 .lane-heading { gap:8px; height:34px; padding:0 8px; font-weight:590 }
 .lane-heading span { color:var(--muted); font-weight:400; font-size:12px }
 .lane-heading button { margin-left:auto }
 .lane-heading i { background:#8d9d97 }
 [data-column=working] i { background:#5383da }
 [data-column=reviewing] i { background:#9275d7 }
-[data-column=integrating] i { background:#139fa4 }
 [data-column=waiting] i { background:#e59831 }
 [data-column=done] i { background:#35a77a }
 .lane-items { overflow-y:auto; scrollbar-width:thin; padding:8px 2px }
-.task-card { text-align:left; display:block; width:100%; border:1px solid var(--line); background:var(--surface); box-shadow:0 2px 4px #16282004; margin-bottom:10px; padding:15px; border-radius:12px; overflow-wrap:anywhere }
+.task-card { position:relative; text-align:left; display:block; width:100%; border:1px solid var(--line); background:var(--surface); box-shadow:0 2px 4px #16282004; margin-bottom:10px; padding:15px; border-radius:12px; overflow-wrap:anywhere }
 .task-card:hover { border-color:#a7c9bd; box-shadow:0 3px 10px #1436290b }
 .task-card>span,.task-card time,.task-card small,.task-card p { font-size:12px; color:var(--muted) }
 .task-card>span,.task-card small { display:flex; align-items:center; gap:6px; margin:0 0 10px }
 .task-card em { margin-right:auto; font-style:normal }
-.task-card strong { font-size:14px; font-weight:550; line-height:1.55 }
-.task-card small,.task-card time { margin-top:12px }
+.task-card button { text-align:left; font-size:14px; font-weight:550; line-height:1.55 }
+.task-card button::after { content:""; position:absolute; inset:0; border-radius:12px }
+.task-card[data-status=blocked]>span,.task-card[data-status=failed]>span { color:#ad412b }
+.task-card small,.task-card footer { margin-top:12px }
+.task-card footer { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px }
+.task-card a { position:relative; display:flex; align-items:center; gap:3px; font-size:12px; text-decoration:none }
+.task-card a:hover { text-decoration:underline }
+.task-card a svg { width:14px; height:14px }
 .task-card time { display:block; font-size:11px }
 .task-card p { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
 .empty-lane { text-align:center; font-size:13px; color:var(--muted); padding:18px 5px; border:1px dashed #d7e2dd; border-radius:10px; margin:0 }

@@ -1,3 +1,4 @@
+import { requestsReview } from "./workflow.js";
 import { isDeepStrictEqual } from "node:util";
 
 import type {
@@ -81,7 +82,7 @@ export function createTaskReportActivity({
   repositoryPath,
 }: CreateTaskReportActivityInput): TaskActivity {
   const evidence = reportEvidence(report, repositoryPath);
-  const type = activityType(action, report.outcome);
+  const type = activityType(action, report);
   return {
     id: activityId,
     projectId,
@@ -268,28 +269,16 @@ function reportFieldsFromEvidence(
   ) as Partial<TaskReport>;
 }
 
-function activityType(
-  action: TaskAction,
-  outcome: TaskReport["outcome"],
-): TaskActivityType {
+function activityType(action: TaskAction, report: TaskReport): TaskActivityType {
+  const { outcome } = report;
   if (outcome === "needs_input") return "decision_requested";
   if (outcome === "blocked") return "blocked";
-  if (action === "investigate" && (outcome === "no_action" || outcome === "repair_authorized")) {
-    return outcome;
+  if (action === "work") {
+    if (requestsReview(report)) return "work_completed";
+    if (outcome === "no_action") return "no_action";
+    if (outcome === "completed") return "integration_completed";
   }
-  if (action === "work" && outcome === "completed") return "work_completed";
   if (action === "review" && outcome === "approved") return "review_approved";
-  if (action === "review" && outcome === "changes_requested") {
-    return "review_changes_requested";
-  }
-  if (action === "integrate" && outcome === "needs_review") {
-    return "work_completed";
-  }
-  if (action === "integrate" && outcome === "work_required") {
-    return "integration_work_required";
-  }
-  if (action === "integrate" && outcome === "completed") {
-    return "integration_completed";
-  }
+  if (action === "review" && outcome === "changes_requested") return "review_changes_requested";
   throw new Error(`Outcome ${outcome} is invalid for ${action}`);
 }

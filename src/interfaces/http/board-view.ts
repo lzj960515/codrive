@@ -2,8 +2,9 @@ import { projectDecisionReply } from "../../domain/decision-reply.js";
 import type { Milestone, MilestoneActivity } from "../../domain/milestone.js";
 import { createMilestoneView, milestoneTaskWait } from "./milestone-view.js";
 import { isActiveProjectTask } from "../../domain/project.js";
-import type { Project, ProjectSnapshot, Task } from "../../domain/types.js";
-import { createTaskDisplay } from "./task-display.js";
+import type { Project, ProjectSnapshot, Task, TaskActivity } from "../../domain/types.js";
+import { taskDisplayStatus } from "./task-display.js";
+import type { ProjectStore } from "../../infrastructure/project-store.js";
 import type { ProjectListing } from "../../infrastructure/project-read-index.js";
 
 function projectSummary(project: Project, planningStatus: string, activeTasks: boolean) {
@@ -30,10 +31,30 @@ export function createBoardSummary(entries: ProjectListing[]) {
   };
 }
 
+// 卡片仅展示最新的一小段文字，证据、提问正文和完整历史由任务详情读取。
+export async function readTaskProgress(store: ProjectStore, snapshots: readonly ProjectSnapshot[]) {
+  const entries = await Promise.all(snapshots.flatMap(({ project, tasks }) => tasks.map(async task =>
+    [task.id, await store.latestTaskActivity(project.id, task.id)] as const,
+  )));
+  return new Map(entries);
+}
+
+function taskProgress(task: Task, latest: TaskActivity | undefined) {
+  const visible = latest?.type !== "decision_requested" || task.status === "waiting_for_input";
+  const summary = task.currentExecution?.scheduledResume?.reason ?? (visible ? latest?.summary : undefined);
+  const text = summary?.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g, "$1")
+    .replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim();
+  return {
+    noAction: task.status === "done" && latest?.type === "no_action",
+    progress: text && text.length > 120 ? text.slice(0, 120) + "…" : text ?? null,
+    threadId: task.currentExecution?.threadId ?? (latest?.action !== "review" ? latest?.threadId : null) ?? null,
+  };
+}
+
 export function createBoardView(
   snapshots: ProjectSnapshot[],
-  waits: ReadonlyMap<string, Task> = new Map(),
   milestoneActivities: ReadonlyMap<string, MilestoneActivity[]> = new Map(),
+  progress: ReadonlyMap<string, TaskActivity | undefined> = new Map(),
 ) {
   return snapshots.map(({ project, tasks, milestones }) => {
     const planning = createPlanningView(project);
@@ -64,14 +85,14 @@ export function createBoardView(
         ...(task.source?.kind === "inspection" && task.source.business
           ? { business: task.source.business }
           : {}),
-        noAction: task.source?.kind === "inspection" && task.status === "done" && !task.workActivityId,
+        ...taskProgress(task, progress.get(task.id)),
         title: task.title,
         taskDocumentPath: task.taskDocumentPath ?? null,
         description: task.description,
         acceptanceCriteria: task.acceptanceCriteria,
         order: task.order,
         status: task.status,
-        ...createTaskDisplay(waits, task),
+        displayStatus: taskDisplayStatus(task),
         requestedAction: task.requestedAction,
         executionStatus: task.currentExecution?.status ?? null,
         modelRouting: task.currentExecution?.modelRouting ?? null,

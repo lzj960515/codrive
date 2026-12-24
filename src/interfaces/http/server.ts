@@ -27,8 +27,7 @@ import { readInspectionScope, saveInspectionScope } from "../../infrastructure/i
 import { readTaskDocument } from "../../infrastructure/task-document.js";
 import { renderBoardPage } from "./board.js";
 import { commandSchema } from "./command-schemas.js";
-import { createBoardSummary, createBoardView } from "./board-view.js";
-import { integrationWaits } from "../../application/integration-lease.js";
+import { createBoardSummary, createBoardView, readTaskProgress } from "./board-view.js";
 import { createProjectDetailView } from "./project-detail-view.js";
 import { createTaskDetailView } from "./task-detail-view.js";
 import { projectTaskActivities } from "../../domain/task-activity.js";
@@ -185,21 +184,19 @@ export function createHttpServer(
     createBoardSummary(await dependencies.store.listProjectSummaries()),
   );
   server.get("/api/board", async () => {
-    const snapshots = await dependencies.store.listProjects();
+    const snapshots = (await dependencies.store.listProjects()).filter(({ project }) => !isProjectArchived(project));
     return createBoardView(
-      snapshots.filter(({ project }) => !isProjectArchived(project)),
-      await integrationWaits(dependencies.store),
+      snapshots,
       await readMilestoneActivities(dependencies.store, snapshots),
+      await readTaskProgress(dependencies.store, snapshots),
     );
   });
   server.get("/api/board/archived", async () => {
-    const snapshots = await dependencies.store.listProjects();
+    const snapshots = (await dependencies.store.listProjects()).filter(({ project }) => isProjectArchived(project));
     const projects = createBoardView(
-      snapshots.filter(({ project }) =>
-        isProjectArchived(project),
-      ),
-      await integrationWaits(dependencies.store),
+      snapshots,
       await readMilestoneActivities(dependencies.store, snapshots),
+      await readTaskProgress(dependencies.store, snapshots),
     );
     return { count: projects.length, projects };
   });
@@ -210,8 +207,8 @@ export function createHttpServer(
       if (!snapshot) return reply.code(404).send({ error: "Project not found" });
       return createBoardView(
         [snapshot],
-        await integrationWaits(dependencies.store),
         await readMilestoneActivities(dependencies.store, [snapshot]),
+        await readTaskProgress(dependencies.store, [snapshot]),
       )[0]!;
     },
   );
@@ -223,8 +220,8 @@ export function createHttpServer(
       return createProjectDetailView(
         snapshot,
         await dependencies.store.readProductDocument(snapshot.project.id),
-        await integrationWaits(dependencies.store),
         await readMilestoneActivities(dependencies.store, [snapshot]),
+        await readTaskProgress(dependencies.store, [snapshot]),
       );
     },
   );
@@ -305,7 +302,6 @@ export function createHttpServer(
         dependencies.store,
         found.project,
         found.task,
-        await integrationWaits(dependencies.store),
       );
       if (!found.task.taskDocumentPath) return detail;
       try {

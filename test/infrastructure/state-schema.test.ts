@@ -18,14 +18,14 @@ describe("Codrive state schema", () => {
         await readFile(join(stateDirectory, "state-schema.json"), "utf8"),
       ),
     ).toEqual({
-      schemaVersion: 5,
+      schemaVersion: 6,
       createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
     });
   });
 
   it("accepts the current marker without rewriting it", async () => {
     const stateDirectory = await mkdtemp(join(tmpdir(), "codrive-state-"));
-    const marker = '{"schemaVersion":5,"createdAt":"2026-08-26T00:00:00.000Z"}\n';
+    const marker = '{"schemaVersion":6,"createdAt":"2026-08-26T00:00:00.000Z"}\n';
     await writeFile(join(stateDirectory, "state-schema.json"), marker, "utf8");
 
     await new ProjectStore(stateDirectory).initialize();
@@ -50,7 +50,7 @@ describe("Codrive state schema", () => {
 
     await ensureCurrentState(stateDirectory);
     await expect(readFile(markerPath, "utf8")).resolves.toContain(
-      '"schemaVersion": 5',
+      '"schemaVersion": 6',
     );
   });
 
@@ -71,7 +71,7 @@ describe("Codrive state schema", () => {
       await readFile(join(stateDirectory, "state-schema.json"), "utf8"),
     );
     expect(marker).toEqual({
-      schemaVersion: 5,
+      schemaVersion: 6,
       createdAt: "2026-08-25T00:00:00.000Z",
       migratedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
     });

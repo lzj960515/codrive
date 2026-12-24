@@ -54,12 +54,12 @@ const taskActivityTypes = new Set<string>([
 export function assertCurrentProject(project: Project): Project {
   if (!projectStatuses.has(project.status)) {
     throw new Error(
-      `Unsupported project lifecycle status ${String(project.status)} in schema v5`,
+      `Unsupported project lifecycle status ${String(project.status)} in schema v6`,
     );
   }
   if (!schedulingStatuses.has(project.scheduling)) {
     throw new Error(
-      `Unsupported project scheduling status ${String(project.scheduling)} in schema v5`,
+      `Unsupported project scheduling status ${String(project.scheduling)} in schema v6`,
     );
   }
   if (
@@ -67,13 +67,13 @@ export function assertCurrentProject(project: Project): Project {
     project.requestedAction !== "select_tasks"
   ) {
     throw new Error(
-      `Unsupported project lifecycle action ${String(project.requestedAction)} in schema v5`,
+      `Unsupported project lifecycle action ${String(project.requestedAction)} in schema v6`,
     );
   }
   if (project.currentExecution) {
     if (project.currentExecution.action !== "select_tasks") {
       throw new Error(
-        `Unsupported project execution action ${String(project.currentExecution.action)} in schema v5`,
+        `Unsupported project execution action ${String(project.currentExecution.action)} in schema v6`,
       );
     }
     assertExecutionStatus(project.currentExecution.status, "project execution");
@@ -83,6 +83,17 @@ export function assertCurrentProject(project: Project): Project {
 }
 
 export function assertCurrentTask(task: Task): Task {
+  assertTaskSnapshot(task);
+  if (task.status !== "done" && task.status !== "cancelled" && (
+    task.status === "investigating" || task.status === "integrating" ||
+    task.requestedAction === "investigate" || task.requestedAction === "integrate" ||
+    task.currentExecution?.action === "investigate" || task.currentExecution?.action === "integrate"
+  )) throw new Error(`Task ${task.id} still uses an obsolete phase in schema v6`);
+  return task;
+}
+
+/** 旧事件和终态任务保留当时的动作与绑定。 */
+export function assertTaskSnapshot(task: Task): Task {
   assertWorkCommunication(task);
   if (task.taskDocumentPath !== undefined) {
     if (
@@ -101,33 +112,34 @@ export function assertCurrentTask(task: Task): Task {
   }
   if (!taskStatuses.has(task.status)) {
     throw new Error(
-      `Unsupported task lifecycle status ${String(task.status)} in schema v5`,
+      `Unsupported task lifecycle status ${String(task.status)} in schema v6`,
     );
   }
   if (task.requestedAction !== null && !taskActions.has(task.requestedAction)) {
     throw new Error(
-      `Unsupported task lifecycle action ${String(task.requestedAction)} in schema v5`,
+      `Unsupported task lifecycle action ${String(task.requestedAction)} in schema v6`,
     );
   }
   if (
     task.origin &&
     task.origin.kind !== "semantic_atlas_maintenance"
   ) {
-    throw new Error(`Task ${task.id} has an invalid origin in schema v5`);
+    throw new Error(`Task ${task.id} has an invalid origin in schema v6`);
   }
 
   const execution = task.currentExecution;
   const action = execution?.action;
   if (action && !taskActions.has(action)) {
     throw new Error(
-      `Unsupported task execution action ${String(action)} in schema v5`,
+      `Unsupported task execution action ${String(action)} in schema v6`,
     );
   }
   if (execution) {
     assertExecutionStatus(execution.status, "task execution");
     if (execution.status === "queued_reply" && (
-      task.source?.kind !== "inspection" || task.status !== "integrating" ||
-      task.requestedAction !== "integrate" || execution.action !== "integrate" ||
+      !((task.status === "working" && task.requestedAction === "work" && execution.action === "work") ||
+        (task.source?.kind === "inspection" && task.status === "integrating" &&
+          task.requestedAction === "integrate" && execution.action === "integrate")) ||
       !execution.threadId || !execution.submittedActivityId ||
       typeof execution.queuedReply?.message !== "string" || !execution.queuedReply.message.trim() ||
       !Number.isFinite(Date.parse(execution.queuedReply.queuedAt))
@@ -138,24 +150,24 @@ export function assertCurrentTask(task: Task): Task {
     !task.workActivityId
   ) {
     throw new Error(
-      `Task ${task.id} has no work activity for ${String(task.requestedAction)} in schema v5`,
+      `Task ${task.id} has no work activity for ${String(task.requestedAction)} in schema v6`,
     );
   }
   if (["review", "integrate"].includes(action ?? "")) {
     if (!execution?.workActivityId) {
       throw new Error(
-        `Task execution ${String(execution?.attemptId)} has no work activity in schema v5`,
+        `Task execution ${String(execution?.attemptId)} has no work activity in schema v6`,
       );
     }
     if (execution.workActivityId !== task.workActivityId) {
       throw new Error(
-        `Task execution ${execution.attemptId} has a mismatched work activity in schema v5`,
+        `Task execution ${execution.attemptId} has a mismatched work activity in schema v6`,
       );
     }
   }
   if ((action === "work" || action === "investigate") && execution?.workActivityId) {
     throw new Error(
-      `Work execution ${execution.attemptId} cannot bind a prior work activity in schema v5`,
+      `Work execution ${execution.attemptId} cannot bind a prior work activity in schema v6`,
     );
   }
   return task;
@@ -164,13 +176,13 @@ export function assertCurrentTask(task: Task): Task {
 export function assertCurrentEvent(event: CodriveEvent): CodriveEvent {
   if (event.type === "task.changes_requested") {
     throw new Error(
-      `Unsupported event lifecycle type ${event.type} in schema v5`,
+      `Unsupported event lifecycle type ${event.type} in schema v6`,
     );
   }
   assertCurrentLifecycleState(event.before, "event before");
   assertCurrentLifecycleState(event.after, "event after");
   if (event.state?.project) assertCurrentProject(event.state.project);
-  if (event.state?.task) assertCurrentTask(event.state.task);
+  if (event.state?.task) assertTaskSnapshot(event.state.task);
   if (event.state?.milestone) {
     const milestone = assertCurrentMilestone(event.state.milestone);
     if (milestone.projectId !== event.projectId || milestone.id !== event.milestoneId) {
@@ -189,7 +201,7 @@ export function assertCurrentEvent(event: CodriveEvent): CodriveEvent {
     ["develop", "rework"].includes(String(event.data.action))
   ) {
     throw new Error(
-      `Unsupported event data action lifecycle value ${String(event.data.action)} in schema v5`,
+      `Unsupported event data action lifecycle value ${String(event.data.action)} in schema v6`,
     );
   }
   const activity = event.data?.activity;
@@ -200,12 +212,12 @@ export function assertCurrentEvent(event: CodriveEvent): CodriveEvent {
 function assertCurrentActivity(activity: TaskActivity): void {
   if (!taskActivityTypes.has(activity.type)) {
     throw new Error(
-      `Unsupported task activity type ${String(activity.type)} in schema v5`,
+      `Unsupported task activity type ${String(activity.type)} in schema v6`,
     );
   }
   if (activity.action && !taskActions.has(activity.action)) {
     throw new Error(
-      `Unsupported task activity action ${String(activity.action)} in schema v5`,
+      `Unsupported task activity action ${String(activity.action)} in schema v6`,
     );
   }
   if (
@@ -213,7 +225,7 @@ function assertCurrentActivity(activity: TaskActivity): void {
     activity.workActivityId !== activity.id
   ) {
     throw new Error(
-      `Work activity ${activity.id} does not own its schema v5 binding`,
+      `Work activity ${activity.id} does not own its schema v6 binding`,
     );
   }
   if (
@@ -222,7 +234,7 @@ function assertCurrentActivity(activity: TaskActivity): void {
     !activity.workActivityId
   ) {
     throw new Error(
-      `Task activity ${activity.id} has no work activity binding in schema v5`,
+      `Task activity ${activity.id} has no work activity binding in schema v6`,
     );
   }
 }
@@ -234,7 +246,7 @@ function assertCurrentLifecycleState(
   if (!state) return;
   if (["developing", "changes_requested"].includes(state.status)) {
     throw new Error(
-      `Unsupported ${label} lifecycle status ${String(state.status)} in schema v5`,
+      `Unsupported ${label} lifecycle status ${String(state.status)} in schema v6`,
     );
   }
   if (state.requestedAction !== undefined && state.requestedAction !== null) {
@@ -251,7 +263,7 @@ function assertCurrentLifecycleState(
 function assertNoLegacyTaskAction(value: unknown, label: string): void {
   if (["develop", "rework"].includes(String(value))) {
     throw new Error(
-      `Unsupported ${label} lifecycle value ${String(value)} in schema v5`,
+      `Unsupported ${label} lifecycle value ${String(value)} in schema v6`,
     );
   }
 }
@@ -259,7 +271,7 @@ function assertNoLegacyTaskAction(value: unknown, label: string): void {
 function assertExecutionStatus(value: unknown, label: string): void {
   if (typeof value !== "string" || !executionStatuses.has(value)) {
     throw new Error(
-      `Unsupported ${label} status ${String(value)} in schema v5`,
+      `Unsupported ${label} status ${String(value)} in schema v6`,
     );
   }
 }

@@ -25,7 +25,6 @@ export class ProjectReadIndex {
       project: Project;
       tasks: Set<string>;
       activeTasks: Set<string>;
-      integrations: Map<string, Task>;
       milestones: Set<string>;
     }
   >();
@@ -35,7 +34,6 @@ export class ProjectReadIndex {
       project: structuredClone(project),
       tasks: new Set(tasks.map((task) => task.id)),
       activeTasks: new Set(tasks.filter(isActiveProjectTask).map((task) => task.id)),
-      integrations: new Map(tasks.filter(t => t.requestedAction === "integrate").map(t => [t.id, structuredClone(t)])),
       milestones: new Set(milestones.map((milestone) => milestone.id)),
     });
   }
@@ -49,18 +47,8 @@ export class ProjectReadIndex {
     const entry = this.projects.get(task.projectId);
     if (!entry) return;
     entry.tasks.add(task.id);
-    if (task.requestedAction === "integrate") entry.integrations.set(task.id, structuredClone(task));
-    else entry.integrations.delete(task.id);
     if (isActiveProjectTask(task)) entry.activeTasks.add(task.id);
     else entry.activeTasks.delete(task.id);
-  }
-
-  integrations() {
-    return Array.from(this.projects.values()).flatMap(({ project, integrations }) =>
-      Array.from(integrations.values(), task => ({
-        task: structuredClone(task), projectPath: project.repositoryPath,
-      })),
-    );
   }
 
   saveMilestone(projectId: string, milestoneId: string): void {
@@ -98,10 +86,9 @@ export class ProjectHistory {
   private readonly tasks = new Map<string | undefined, TaskActivity[]>();
   readonly reports = new Map<string, InspectionReport>();
 
-  workRepository(task: Task) {
-    const id = task.currentExecution?.workActivityId ?? task.workActivityId;
-    return this.tasks.get(task.id)?.find(a => a.id === id && a.type === "work_completed")
-      ?.evidence?.repositoryPath;
+  latestTaskActivity(taskId: string): TaskActivity | undefined {
+    const last = this.tasks.get(taskId)?.at(-1);
+    return last && structuredClone(last);
   }
 
   taskActivities(taskId?: string): TaskActivity[] {

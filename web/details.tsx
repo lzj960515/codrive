@@ -351,7 +351,7 @@ function ExecutionInfo({ task }: { task: Task }) {
         <div>
           <dt>当前阶段</dt>
           <dd>
-            {label(task.executionStatus === "retry_scheduled" ? task.executionStatus : task.displayStatus)}
+            {label(task.displayStatus)}
           </dd>
         </div>
         {model && (
@@ -585,9 +585,7 @@ function TaskBody({
           </small>
         </div>
       )}
-      {execution?.queuedReply ? (
-        <QueuedReply message={execution.queuedReply.message} wait={task.integrationWait?.message} />
-      ) : task.integrationWait && <p className="detail-notice">{task.integrationWait.message}</p>}
+      {execution?.queuedReply && <QueuedReply message={execution.queuedReply.message} />}
       {execution && !question && (
         <div className="detail-notice" aria-label="当前执行">
           <div className="detail-row">

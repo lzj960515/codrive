@@ -4,13 +4,12 @@ import { milestoneTaskWait } from "./milestone-view.js";
 import { projectTaskActivities } from "../../domain/task-activity.js";
 import type { Project, Task } from "../../domain/types.js";
 import type { ProjectStore } from "../../infrastructure/project-store.js";
-import { createTaskDisplay } from "./task-display.js";
+import { taskDisplayStatus } from "./task-display.js";
 
 export async function createTaskDetailView(
   store: ProjectStore,
   project: Project,
   task: Task,
-  waits: ReadonlyMap<string, Task>,
 ) {
   const milestoneOwner = task.milestoneId ? await store.findMilestone(task.milestoneId) : null;
   const milestoneActivities = milestoneOwner ? await store.listMilestoneActivities(project.id, milestoneOwner.milestone.id) : [];
@@ -66,7 +65,7 @@ export async function createTaskDetailView(
       acceptanceCriteria: task.acceptanceCriteria,
       order: task.order,
       status: task.status,
-      ...createTaskDisplay(waits, task),
+      displayStatus: taskDisplayStatus(task),
       requestedAction: task.requestedAction,
       executionStatus: task.currentExecution?.status ?? null,
       currentExecution,

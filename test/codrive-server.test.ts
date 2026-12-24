@@ -70,7 +70,7 @@ describe("CodriveServer startup readiness", () => {
 
     expect(appServerStart).not.toHaveBeenCalled();
     expect(recoveryStart).not.toHaveBeenCalled();
-    expect(JSON.parse(await readFile(join(stateDirectory, "state-schema.json"), "utf8")).schemaVersion).toBe(5);
+    expect(JSON.parse(await readFile(join(stateDirectory, "state-schema.json"), "utf8")).schemaVersion).toBe(6);
   });
 
   it("fails before resources and App Server when migration encounters an unsupported schema", async () => {

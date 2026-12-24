@@ -19,7 +19,7 @@ describe("state schema v4 upgrade", () => {
     await store.initialize();
 
     await expect(readJson(join(directory, "state-schema.json"))).resolves.toEqual({
-      schemaVersion: 5,
+      schemaVersion: 6,
       createdAt,
       migratedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
     });
@@ -152,7 +152,7 @@ describe("state schema v4 upgrade", () => {
       "utf8",
     );
 
-    await expect(ensureCurrentState(directory)).rejects.toThrow(/schema v5/i);
+    await expect(ensureCurrentState(directory)).rejects.toThrow(/schema v6/i);
   });
 
   it.each([
@@ -181,7 +181,7 @@ describe("state schema v4 upgrade", () => {
     await expect(new ProjectStore(directory).initialize()).rejects.toThrow(/unsupported.*lifecycle/i);
   });
 
-  it("rejects legacy recovery snapshots in current v5 state", async () => {
+  it("rejects legacy recovery snapshots in current v6 state", async () => {
     const directory = await persistedV3State();
     await ensureCurrentState(directory);
     await new ProjectStore(directory).initialize();
@@ -215,7 +215,7 @@ describe("state schema v4 upgrade", () => {
     );
 
     const reopened = new ProjectStore(directory);
-    await expect(reopened.initialize()).rejects.toThrow(/project lifecycle status.*schema v5/i);
+    await expect(reopened.initialize()).rejects.toThrow(/project lifecycle status.*schema v6/i);
   });
 
   it("rejects an unbound review execution when persisted state already claims v4", async () => {

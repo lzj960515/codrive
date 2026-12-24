@@ -124,7 +124,7 @@ async function bindNoCodeWork(
       taskId: task.id,
       attemptId: `attempt_${activityId}`,
       reportOpportunityId: `report_opportunity_${activityId}`,
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Prepared for the next lifecycle stage",
     },
     occurredAt: now.toISOString(),
@@ -148,26 +148,7 @@ function requiredReportOpportunity(
   return execution.reportOpportunityId!;
 }
 
-async function advanceTaskToAction(
-  taskId: string,
-  action: NonNullable<Task["requestedAction"]>,
-) {
-  if (action === "work") return;
-  await finishTaskExecution(taskId, {
-    outcome: "completed",
-    summary: "Implemented",
-    workspacePath: "/workspace/game/.worktrees/task_1",
-    candidateCommit: "candidate_1",
-  });
-  if (action === "review") return;
-  await finishTaskExecution(taskId, {
-    outcome: "approved",
-    summary: "Approved",
-    reviewedMainCommit: "main_1",
-  });
-}
-
-async function startTaskAtAction(action: NonNullable<Task["requestedAction"]>) {
+async function startTaskAtAction(action: "work" | "review") {
   const created = await registerProject(1);
   const taskId = created.tasks[0]!.id;
   await finishProjectExecution({
@@ -176,7 +157,14 @@ async function startTaskAtAction(action: NonNullable<Task["requestedAction"]>) {
     summary: "Start the task",
     taskIds: [taskId],
   });
-  await advanceTaskToAction(taskId, action);
+  if (action === "review") {
+    await finishTaskExecution(taskId, {
+      outcome: "needs_review",
+      summary: "Implemented",
+      workspacePath: "/workspace/game/.worktrees/task_1",
+      candidateCommit: "candidate_1",
+    });
+  }
   return {
     projectId: created.project.id,
     taskId,
@@ -209,7 +197,7 @@ async function waitForScheduledResume(
 }
 
 function successfulReportForAction(
-  action: "work" | "review" | "integrate",
+  action: "work" | "review",
   taskId: string,
   attemptId: string,
   reportOpportunityId: string,
@@ -218,7 +206,7 @@ function successfulReportForAction(
     taskId,
     attemptId,
     reportOpportunityId,
-    outcome: action === "review" ? ("approved" as const) : ("completed" as const),
+    outcome: action === "review" ? ("approved" as const) : ("needs_review" as const),
     summary: `Finished ${action} after the scheduled wait`,
   };
   switch (action) {
@@ -230,8 +218,6 @@ function successfulReportForAction(
       };
     case "review":
       return { ...report, reviewedMainCommit: "main_after_review" };
-    case "integrate":
-      return { ...report, mergedCommit: "main_after_integration" };
   }
 }
 
@@ -295,97 +281,91 @@ describe("巡检任务", () => {
     return { taskId, attemptId: execution.attemptId, reportOpportunityId: execution.reportOpportunityId };
   }
 
-  it("无需处理直接结束；同意修复后才在原回合工作，随后独立审查", async () => {
-    const { first, second, projectId } = await startInspection();
+  async function approveInspectionChange(taskId: string, source: "桌面" | "看板") {
+    const waiting = await finishTaskExecution(taskId, {
+      outcome: "needs_input", summary: "已核实问题", question: "同意修复并提交 MR 吗？",
+    });
+    const original = waiting.currentExecution!;
+    const change = {
+      outcome: "needs_review" as const, summary: "已修复并提交 MR",
+      workspacePath: "/workspace/game/.worktrees/" + taskId, candidateCommit: "candidate_" + taskId,
+    };
+    if (source === "桌面") {
+      await workflow.submitReport({ ...await identity(taskId), ...change });
+    } else {
+      await workflow.replyToDecision({
+        scope: "task", id: taskId, reportOpportunityId: original.reportOpportunityId, message: "同意修复，先提 MR",
+      });
+      await finishTaskExecution(taskId, change);
+    }
+    const review = (await store.findTask(taskId))!.task.currentExecution!;
+    expect(review.action).toBe("review");
+    expect(review.threadId).not.toBe(original.threadId);
+    await finishTaskExecution(taskId, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
+    const approved = (await store.findTask(taskId))!.task;
+    expect(approved).toMatchObject({
+      status: "working", requestedAction: "work",
+      currentExecution: { action: "work", status: "running", threadId: original.threadId },
+    });
+    return approved;
+  }
+
+  it("巡检调查由主会话完成，无需处理时直接结束", async () => {
+    const { first, projectId } = await startInspection();
     expect((await store.findTask(first))!.task).toMatchObject({
-      status: "investigating", requestedAction: "investigate",
+      status: "working", requestedAction: "work",
     });
     const closed = await finishTaskExecution(first, { outcome: "no_action", summary: "已决定不维护旧链接。" });
     expect(closed).toMatchObject({ status: "done", requestedAction: null });
     expect((await store.listTaskActivities(projectId, first)).map(a => a.type)).toEqual(["no_action"]);
-    const initial = await identity(second);
-    await expect(workflow.submitReport({ ...initial, outcome: "completed", summary: "已修复" })).rejects.toThrow(/investigate/);
-    await expect(workflow.submitReport({ ...initial, outcome: "repair_authorized", summary: "建议修复" })).rejects.toThrow(/决定/);
-    const waiting = await finishTaskExecution(second, {
-      outcome: "needs_input", summary: "漏单", question: "商品编号超长被拒，是否修复？",
+  });
+
+  it.each(["桌面", "看板"] as const)("巡检从%s答复，审查通过后由原会话完成合入与发布", async (source) => {
+    const { first, projectId } = await startInspection();
+    const approved = await approveInspectionChange(first, source);
+    const waiting = await finishTaskExecution(first, {
+      outcome: "needs_input", summary: "审查通过", question: "合入并发布吗？",
     });
-    const resumed = await workflow.replyToDecision({
-      scope: "task", id: second, reportOpportunityId: waiting.currentExecution!.reportOpportunityId,
-      message: "改吧，先发 MR",
-    });
-    const before = await identity(second);
-    const work = await workflow.submitReport({
-      ...before, outcome: "repair_authorized", summary: "同意修复和提 MR。",
-    });
-    expect(work).toMatchObject({
-      status: "working", requestedAction: "work",
-      currentExecution: { action: "work", attemptId: initial.attemptId,
-        threadId: waiting.currentExecution!.threadId, turnId: resumed.currentExecution!.turnId },
-    });
-    expect(work.currentExecution!.reportOpportunityId).not.toBe(before.reportOpportunityId);
-    await finishTaskExecution(second, { outcome: "completed", summary: "已提 MR", candidateCommit: "abc", workspacePath: "/workspace/game/.worktrees/fix" });
-    const review = (await store.findTask(second))!.task.currentExecution!;
-    expect(review.action).toBe("review");
-    expect(review.threadId).not.toBe(work.currentExecution!.threadId);
-    await finishTaskExecution(second, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
-    expect((await store.findTask(second))!.task.currentExecution!).toMatchObject({
-      action: "integrate", threadId: work.currentExecution!.threadId,
+    const target = await identity(first);
+    const result = { outcome: "completed" as const, summary: "已合入，部署与线上回归已完成", mergedCommit: "merged" };
+    if (source === "桌面") {
+      await workflow.submitReport({ ...target, ...result });
+    } else {
+      const work = await workflow.replyToDecision({
+        scope: "task", id: first, reportOpportunityId: target.reportOpportunityId, message: "同意合入并发布",
+      });
+      expect(work.currentExecution?.threadId).toBe(waiting.currentExecution!.threadId);
+      await expect(workflow.submitReport({
+        ...await identity(first), outcome: "completed", summary: "缺少合入凭证",
+      })).rejects.toThrow(/mergedCommit/);
+      await finishTaskExecution(first, result);
+    }
+    const closed = (await store.findTask(first))!.task;
+    expect(closed).toMatchObject({ status: "done", requestedAction: null });
+    const history = await store.listTaskActivities(projectId, first);
+    expect(history.map(a => a.type)).toEqual([
+      "decision_requested", "work_completed", "review_approved", "decision_requested", "integration_completed",
+    ]);
+    expect(history.at(-1)).toMatchObject({
+      action: "work", workActivityId: approved.workActivityId, evidence: { mergedCommit: "merged" },
     });
   });
 
-  it.each(["桌面", "看板"])("巡检从%s同意发布后在当前回合执行，发布结果单独送审", async (source) => {
-    const { first, second, projectId } = await startInspection();
-    await finishTaskExecution(second, { outcome: "no_action", summary: "无需处理" });
-    await finishTaskExecution(first, { outcome: "needs_input", summary: "确认问题", question: "修复吗？" });
-    await workflow.submitReport({ ...await identity(first), outcome: "repair_authorized", summary: "同意修复" });
-    await workflow.submitReport({
-      ...await identity(first), outcome: "completed", summary: "已修复",
-      workspacePath: "/workspace/game/.worktrees/fix", candidateCommit: "candidate",
-    });
-    await finishTaskExecution(first, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
-    const waiting = await finishTaskExecution(first, {
-      outcome: "needs_input", summary: "已合入并验证", question: "发布吗？",
-    });
-    const threadId = waiting.currentExecution!.threadId!;
-    const target = await identity(first);
-    if (source === "桌面") {
-      await workflow.execute({ type: "task.control", payload: { ...target, threadId, action: "resume_integration" } });
-    } else {
+  it("同仓两个巡检任务通过审查后各自在原会话并行推进", async () => {
+    const { first, second } = await startInspection();
+    await approveInspectionChange(first, "看板");
+    await approveInspectionChange(second, "看板");
+    for (const id of [first, second]) {
+      await finishTaskExecution(id, { outcome: "needs_input", summary: "审查通过", question: "合入吗？" });
+    }
+    for (const id of [first, second]) {
       await workflow.replyToDecision({
-        scope: "task", id: first, reportOpportunityId: target.reportOpportunityId, message: "可以",
+        scope: "task", id, reportOpportunityId: (await identity(id)).reportOpportunityId, message: "只合到 master 验证",
       });
     }
-    const before = (await store.findTask(first))!.task.currentExecution!;
-    const opened = taskDispatcher.opened.length;
-    const integration = await identity(first);
-    const followUp = { ...integration, outcome: "work_required" as const, summary: "已授权发布" };
-    await expect(workflow.submitReport(followUp)).rejects.toThrow(/mergedCommit/);
-    const work = await workflow.submitReport({ ...followUp, mergedCommit: "merged" });
-    expect(work).toMatchObject({
-      requestedAction: "work", status: "working", workActivityId: waiting.workActivityId,
-      currentExecution: { attemptId: before.attemptId, threadId, action: "work", status: before.status },
-    });
-    expect(work.currentExecution!.turnId).toBe(before.turnId);
-    expect(work.currentExecution!.workActivityId).toBeUndefined();
-    expect(work.currentExecution!.reportOpportunityId).not.toBe(integration.reportOpportunityId);
-    await workflow.reconcile();
-    expect(taskDispatcher.opened).toHaveLength(opened);
-    const result = { outcome: "completed" as const, summary: "部署和线上回归已完成" };
-    if (source === "桌面") {
-      await workflow.recoverTask(first, before.attemptId);
-      expect(taskDispatcher.reminders).toHaveLength(0);
-      await workflow.submitReport({ ...await identity(first), ...result });
-    } else {
-      await finishTaskExecution(first, result);
+    for (const id of [first, second]) {
+      expect((await store.findTask(id))!.task.currentExecution).toMatchObject({ status: "running", action: "work" });
     }
-    const review = (await store.findTask(first))!.task.currentExecution!;
-    expect(review.action).toBe("review");
-    expect(review.workActivityId).not.toBe(waiting.workActivityId);
-    const history = await store.listTaskActivities(projectId, first);
-    expect(history.at(-2)).toMatchObject({
-      type: "integration_work_required", workActivityId: waiting.workActivityId, evidence: { mergedCommit: "merged" },
-    });
-    expect(history.at(-1)).toMatchObject({ type: "work_completed", id: review.workActivityId });
   });
 
   it("桌面占用写入时保留补报告机会，原调查回合仍可提交结论", async () => {
@@ -422,16 +402,27 @@ describe("巡检任务", () => {
     expect((await store.listTaskActivities(projectId, first)).at(-1)?.type).toBe("no_action");
   });
 
-  it("合入计划唤醒遇到桌面写入锁，保留检查点，原会话可接手并回报已完成的发布", async () => {
+  it("巡检主会话在计划等待中请求决定时清除旧计划，用户能正常回复", async () => {
+    const { first } = await startInspection();
+    await finishTaskExecution(first, {
+      outcome: "blocked", summary: "等待日志更新", resumeAt: "2026-08-03T01:00:00Z", resumePrompt: "核对新日志",
+    });
+    const waiting = await workflow.submitReport({
+      ...await identity(first), outcome: "needs_input", summary: "已有新证据", question: "同意修复吗？",
+    });
+    expect(waiting.status).toBe("waiting_for_input");
+    expect(waiting.currentExecution).not.toHaveProperty("scheduledResume");
+    await workflow.replyToDecision({
+      scope: "task", id: first, reportOpportunityId: waiting.currentExecution!.reportOpportunityId, message: "请举例说明。",
+    });
+    await workflow.resumeScheduledTasks(new Date("2026-08-03T01:01:00Z"));
+    expect(taskDispatcher.scheduledResumes).toHaveLength(0);
+  });
+
+  it("计划唤醒遇到桌面写入锁，原会话可直接回报已完成的发布", async () => {
     const { first, second, projectId } = await startInspection();
     await finishTaskExecution(second, { outcome: "no_action", summary: "无需处理" });
-    await finishTaskExecution(first, { outcome: "needs_input", summary: "已调查", question: "是否修复？" });
-    await workflow.submitReport({ ...await identity(first), outcome: "repair_authorized", summary: "同意修复" });
-    await workflow.submitReport({
-      ...await identity(first), outcome: "completed", summary: "已提 MR",
-      workspacePath: "/workspace/game/.worktrees/fix", candidateCommit: "candidate",
-    });
-    await finishTaskExecution(first, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
+    await approveInspectionChange(first, "桌面");
     const waiting = await finishTaskExecution(first, {
       outcome: "blocked", summary: "等待审批", resumeAt: "2026-08-03T01:00:00Z", resumePrompt: "核对 MR",
     });
@@ -447,13 +438,9 @@ describe("巡检任务", () => {
     expect(await identity(first)).toEqual(target);
     await workflow.resumeScheduledTasks(now, undefined, true);
     expect(await identity(first)).toEqual(target);
-    const resume = (id: string) => workflow.execute({
-      type: "task.control", payload: { ...target, threadId: id, action: "resume_integration" },
-    });
-    await expect(resume("other")).rejects.toThrow(/原会话/);
-    await resume(threadId);
-    expect((await store.findTask(first))!.task.currentExecution).not.toHaveProperty("scheduledResume");
-    await expect(resume(threadId)).rejects.toThrow();
+    await expect(workflow.submitReport({
+      ...target, reportOpportunityId: "old_opportunity", outcome: "completed", summary: "已合入发布", mergedCommit: "merged",
+    })).rejects.toThrow(/report opportunity/i);
     const completed = await workflow.submitReport({
       ...await identity(first), outcome: "completed", summary: "已合入发布", mergedCommit: "merged",
     });
@@ -463,39 +450,13 @@ describe("巡检任务", () => {
     expect((await store.listTaskActivities(projectId, first)).at(-1)?.type).toBe("integration_completed");
   });
 
-  it.each(["自动发送", "取消任务"])("巡检合入回复在同仓占用时排队，重启后%s", async (result) => {
-    const { first, second } = await startInspection();
-    for (const taskId of [first, second]) {
-      const waiting = await finishTaskExecution(taskId, {
-        outcome: "needs_input", summary: "建议修复", question: "需要修复吗？",
-      });
-      const work = await workflow.submitReport({
-        ...await identity(taskId), outcome: "repair_authorized", summary: "已在主会话同意修复。",
-      });
-      expect(work.currentExecution).toMatchObject({
-        action: "work", threadId: waiting.currentExecution!.threadId, status: "awaiting_report",
-      });
-      await workflow.recoverTask(taskId, work.currentExecution!.attemptId);
-      expect(taskDispatcher.reminders).toHaveLength(0);
-      await workflow.submitReport({
-        ...await identity(taskId), outcome: "completed", summary: "已提 MR",
-        workspacePath: "/workspace/game/.worktrees/" + taskId, candidateCommit: "abc",
-      });
-      await finishTaskExecution(taskId, { outcome: "approved", summary: "通过", reviewedMainCommit: "main" });
-    }
-    expect((await store.findTask(second))!.task.currentExecution).toBeUndefined();
-    const waiting = await finishTaskExecution(first, {
-      outcome: "needs_input", summary: "审查通过", question: "是否合入？",
-    });
-    expect((await store.findTask(second))!.task.currentExecution).toMatchObject({ action: "integrate", status: "running" });
-    const target = await identity(first);
-    const resume = () => workflow.execute({
-      type: "task.control", payload: { ...target, threadId: waiting.currentExecution!.threadId!, action: "resume_integration" },
-    });
-    await expect(resume()).rejects.toThrow(/合入其他任务/);
-    await expect(workflow.submitReport({ ...target, outcome: "completed", summary: "跳过接续", mergedCommit: "merged" })).rejects.toThrow(/合入资格/);
+  it.each(["自动发送", "取消任务"])("巡检原会话忙时保留回复，重启后%s", async (result) => {
+    const { second } = await startInspection();
+    await approveInspectionChange(second, "桌面");
     await finishTaskExecution(second, { outcome: "needs_input", summary: "另一个 MR", question: "是否合入？" });
-    await resume();
+    taskDispatcher.beforeResumeThread = async (_, threadId) => {
+      throw new Error(`thread ${threadId} already has an active writer`);
+    };
     const waitingSecond = await identity(second);
     const before = (await store.findTask(second))!.task.currentExecution!;
     const message = "只合到 master 验证，先别发布。";
@@ -504,7 +465,7 @@ describe("巡检任务", () => {
       scope: "task", id: second, reportOpportunityId: waitingSecond.reportOpportunityId, message,
     });
     await expect(secondReply()).resolves.toMatchObject({
-      status: "integrating",
+      status: "working",
       currentExecution: { ...before, status: "queued_reply", queuedReply: { message, queuedAt: now.toISOString() } },
     });
     expect(send).not.toHaveBeenCalled();
@@ -518,18 +479,12 @@ describe("巡检任务", () => {
     if (result === "取消任务") {
       await workflow.cancelTask(second, { cancelledBy: "user", decisionBasis: "user_confirmed", reason: "停止处理" });
     }
-    taskDispatcher.beforeResumeThread = async (_, threadId) => {
-      if (threadId === before.threadId) throw new Error(`thread ${threadId} already has an active writer`);
-    };
-    const merged = await workflow.submitReport({ ...await identity(first), outcome: "completed", summary: "已合入", mergedCommit: "merged" });
-    expect(merged.status).toBe("done");
-    expect(send).not.toHaveBeenCalled();
     if (result === "自动发送") {
       taskDispatcher.beforeResumeThread = async () => { throw new Error("App Server disconnected"); };
       await workflow.reconcile();
       expect((await store.findTask(second))!.task.currentExecution?.queuedReply?.message).toBe(message);
     }
-    taskDispatcher.beforeResumeThread = async () => {};
+    delete taskDispatcher.beforeResumeThread;
     await workflow.reconcile();
     await workflow.reconcile();
     const after = (await store.findTask(second))!.task;
@@ -540,7 +495,7 @@ describe("巡检任务", () => {
     } else {
       expect(send).toHaveBeenCalledExactlyOnceWith(expect.anything(), before.threadId, message);
       expect(after.currentExecution).toMatchObject({
-        status: "running", attemptId: before.attemptId, threadId: before.threadId, workActivityId: before.workActivityId,
+        status: "running", attemptId: before.attemptId, threadId: before.threadId,
       });
       expect(after.currentExecution!.reportOpportunityId).not.toBe(before.reportOpportunityId);
     }
@@ -629,6 +584,7 @@ describe("WorkflowEngine", () => {
       taskIds: [taskId],
     });
     const execution = (await store.findTask(taskId))!.task.currentExecution!;
+    // 旧版客户端用 completed 提交代码候选，保持送审及仓库绑定。
     const workReport = {
       taskId,
       attemptId: execution.attemptId,
@@ -703,7 +659,7 @@ describe("WorkflowEngine", () => {
       taskId: maintenanceTask!.id,
       attemptId: execution.attemptId,
       reportOpportunityId: requiredReportOpportunity(execution),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Changed the wrong repository",
       workspacePath: "/workspace/game/apps/web/.worktrees/maintenance",
       candidateCommit: "candidate_1",
@@ -836,7 +792,7 @@ describe("WorkflowEngine", () => {
       reportOpportunityId: requiredReportOpportunity(
         developing.currentExecution!,
       ),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Foundation implemented",
       workspacePath: "/workspace/game/.worktrees/foundation",
       candidateCommit: "candidate_1",
@@ -888,7 +844,7 @@ describe("WorkflowEngine", () => {
       }
 
       await finishTaskExecution(taskId, {
-        outcome: "completed",
+        outcome: "needs_review",
         summary: "Implemented",
         workspacePath: "/workspace/game/.worktrees/foundation",
         candidateCommit: "candidate_1",
@@ -918,7 +874,7 @@ describe("WorkflowEngine", () => {
       taskIds: [taskId],
     });
     await finishTaskExecution(taskId, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Implemented",
       workspacePath: "/workspace/game/.worktrees/task",
       candidateCommit: "candidate_1",
@@ -928,8 +884,18 @@ describe("WorkflowEngine", () => {
       summary: "One blocker remains",
       findings: ["Preserve stable identity"],
     });
+    const rejected = (await store.findTask(taskId))!.task.currentExecution!;
+    expect(rejected.action).toBe("work");
+    await expect(workflow.submitReport({
+      taskId, attemptId: rejected.attemptId, reportOpportunityId: rejected.reportOpportunityId,
+      outcome: "completed", summary: "跳过复审", mergedCommit: "unreviewed",
+    })).rejects.toThrow(/review|审查|审核/);
+    await expect(workflow.submitReport({
+      taskId, attemptId: rejected.attemptId, reportOpportunityId: rejected.reportOpportunityId,
+      outcome: "no_action", summary: "跳过审查",
+    })).rejects.toThrow(/审查/);
     await finishTaskExecution(taskId, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Resolved the blocker",
       workspacePath: "/workspace/game/.worktrees/task",
       candidateCommit: "candidate_2",
@@ -947,7 +913,14 @@ describe("WorkflowEngine", () => {
     expect(createdTaskThreads).toHaveLength(2);
   });
 
-  it("completes a no-code work result through review and integration", async () => {
+  it("无代码改动的普通工作可在主会话直接结束", async () => {
+    const { taskId } = await startTaskAtAction("work");
+    await finishTaskExecution(taskId, { outcome: "completed", summary: "已核对配置，无需改动" });
+    expect((await store.findTask(taskId))!.task).toMatchObject({ status: "done", requestedAction: null });
+    expect(taskDispatcher.started).toHaveLength(1);
+  });
+
+  it("无代码工作也可主动送审，由主会话确认最终结果", async () => {
     const created = await registerProject(1);
     const taskId = created.tasks[0]!.id;
     await finishProjectExecution({
@@ -958,7 +931,7 @@ describe("WorkflowEngine", () => {
     });
 
     await finishTaskExecution(taskId, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Validated the external operation",
       tests: "Observed the expected result without a Git candidate.",
     });
@@ -1007,15 +980,16 @@ describe("WorkflowEngine", () => {
     const completionIndex = events.findIndex((event) =>
       event.type === "task.completed" && event.taskId === taskId
     );
+    expect(integrationActivityIndex).toBeGreaterThanOrEqual(0);
     expect(completionIndex).toBeGreaterThan(integrationActivityIndex);
     expect(events[completionIndex]?.before).toMatchObject({
-      status: "integrating",
-      action: "integrate",
+      status: "working",
+      action: "work",
     });
     expect(events[completionIndex]?.after).toMatchObject({ status: "done" });
   });
 
-  it("starts fresh work after integration requests it without reusing old candidate evidence", async () => {
+  it("再次送审非代码结果时使用新证据，不沿用上次的候选提交", async () => {
     const created = await registerProject(1);
     const taskId = created.tasks[0]!.id;
     await finishProjectExecution({
@@ -1025,7 +999,7 @@ describe("WorkflowEngine", () => {
       taskIds: [taskId],
     });
     await finishTaskExecution(taskId, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Prepared the original candidate",
       workspacePath: "/workspace/game/.worktrees/task",
       candidateCommit: "candidate_1",
@@ -1038,20 +1012,10 @@ describe("WorkflowEngine", () => {
     });
 
     await finishTaskExecution(taskId, {
-      outcome: "work_required",
-      summary: "Integration exposed follow-up work",
+      outcome: "needs_review",
+      summary: "之前的代码已合入，现在送审部署验证结果",
       mergedCommit: "main_2",
-    });
-    expect((await store.findTask(taskId))!.task).toMatchObject({
-      status: "working",
-      requestedAction: "work",
-      workActivityId: firstWorkActivityId,
-      currentExecution: { action: "work" },
-    });
-
-    await finishTaskExecution(taskId, {
-      outcome: "completed",
-      summary: "Completed the follow-up without a Git candidate",
+      tests: "Next 测试通过",
     });
     const secondRound = (await store.findTask(taskId))!.task;
     expect(secondRound.workActivityId).not.toBe(firstWorkActivityId);
@@ -1079,7 +1043,7 @@ describe("WorkflowEngine", () => {
     ).toBeUndefined();
   });
 
-  it("turns integration changes into a new reviewable work result", async () => {
+  it("合入前发生代码改动时将新候选交给独立审查", async () => {
     const created = await registerProject(1);
     const taskId = created.tasks[0]!.id;
     await finishProjectExecution({
@@ -1089,7 +1053,7 @@ describe("WorkflowEngine", () => {
       taskIds: [taskId],
     });
     await finishTaskExecution(taskId, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Prepared the candidate",
       workspacePath: "/workspace/game/.worktrees/task",
       candidateCommit: "candidate_1",
@@ -1124,7 +1088,7 @@ describe("WorkflowEngine", () => {
     ).find(({ id }) => id === reviewing.workActivityId);
     expect(newWork).toMatchObject({
       type: "work_completed",
-      action: "integrate",
+      action: "work",
       outcome: "needs_review",
       workActivityId: reviewing.workActivityId,
       evidence: {
@@ -1145,7 +1109,7 @@ describe("WorkflowEngine", () => {
     });
 
     await finishTaskExecution(taskId, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Implemented",
       workspacePath: "/workspace/game/.worktrees/foundation",
       candidateCommit: "candidate_1",
@@ -1178,7 +1142,7 @@ describe("WorkflowEngine", () => {
     });
   });
 
-  it("supersedes a running selection when integration completes a task", async () => {
+  it("supersedes a running selection when the main conversation completes a task", async () => {
     const created = await registerProject(2);
     const taskId = created.tasks[0]!.id;
     await finishProjectExecution({
@@ -1188,7 +1152,7 @@ describe("WorkflowEngine", () => {
       taskIds: [taskId],
     });
     await finishTaskExecution(taskId, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Implemented",
       workspacePath: "/workspace/game/.worktrees/foundation",
       candidateCommit: "candidate_1",
@@ -2511,7 +2475,7 @@ describe("WorkflowEngine", () => {
       taskId: developing.id,
       attemptId: execution.attemptId,
       reportOpportunityId: requiredReportOpportunity(waiting.currentExecution!),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Implemented after the answer",
       workspacePath: "/workspace/game/.worktrees/task_1",
       candidateCommit: "candidate_1",
@@ -2583,7 +2547,7 @@ describe("WorkflowEngine", () => {
       taskId,
       attemptId: execution.attemptId,
       reportOpportunityId: requiredReportOpportunity(waiting.currentExecution!),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Implemented after resolving the question",
       workspacePath: "/workspace/game/.worktrees/task_1",
       candidateCommit: "candidate_1",
@@ -2770,11 +2734,10 @@ describe("WorkflowEngine", () => {
 
   it.each([
     { action: "work", nextStatus: "reviewing", nextAction: "review" },
-    { action: "work", nextStatus: "reviewing", nextAction: "review" },
-    { action: "review", nextStatus: "integrating", nextAction: "integrate" },
-    { action: "integrate", nextStatus: "done", nextAction: null },
+    { action: "review", nextStatus: "working", nextAction: "work" },
+    { action: "work", nextStatus: "done", nextAction: null },
   ] as const)(
-    "accepts one idempotent current report after a scheduled $action resume",
+    "accepts one idempotent report for $action → $nextStatus after a scheduled resume",
     async ({ action, nextStatus, nextAction }) => {
       const { projectId, taskId, execution } = await startTaskAtAction(action);
       const resumeAt = "2026-08-03T01:00:00.000Z";
@@ -2795,12 +2758,12 @@ describe("WorkflowEngine", () => {
         execution.reportOpportunityId,
       );
 
-      const completedReport = successfulReportForAction(
-        action,
-        taskId,
-        execution.attemptId,
-        requiredReportOpportunity(resumedExecution),
-      );
+      const completedReport: TaskReport = nextAction
+        ? successfulReportForAction(action, taskId, execution.attemptId, requiredReportOpportunity(resumedExecution))
+        : {
+            taskId, attemptId: execution.attemptId, reportOpportunityId: requiredReportOpportunity(resumedExecution),
+            outcome: "completed", summary: "等待结束后已核实结果",
+          };
       const reported = await workflow.submitReport(completedReport);
       const completedActivityId = reported.currentExecution!.submittedActivityId;
 
@@ -3013,7 +2976,7 @@ describe("WorkflowEngine", () => {
     const report = {
       taskId,
       attemptId: execution.attemptId,
-      outcome: "completed" as const,
+      outcome: "needs_review" as const,
       summary: "Implemented",
       workspacePath: "/workspace/game/.worktrees/task_1",
       candidateCommit: "candidate_1",
@@ -3050,7 +3013,7 @@ describe("WorkflowEngine", () => {
     const report = {
       taskId,
       attemptId: execution.attemptId,
-      outcome: "completed" as const,
+      outcome: "needs_review" as const,
       summary: "Implemented without a current report identity",
       workspacePath: "/workspace/game/.worktrees/task_1",
       candidateCommit: "candidate_without_identity",
@@ -3168,7 +3131,7 @@ describe("WorkflowEngine", () => {
         taskId,
         attemptId: execution.attemptId,
         reportOpportunityId: requiredReportOpportunity(failed.currentExecution!),
-        outcome: "completed",
+        outcome: "needs_review",
         summary: "This failed execution cannot report",
         workspacePath: "/workspace/game/.worktrees/task_1",
         candidateCommit: "candidate_after_failed_resume",
@@ -4033,7 +3996,7 @@ describe("WorkflowEngine", () => {
       taskId,
       attemptId: fallback.attemptId,
       reportOpportunityId: requiredReportOpportunity(fallback),
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Development completed on fallback",
       workspacePath: "/workspace/game/.worktrees/task",
       candidateCommit: "candidate_fallback",
@@ -4397,186 +4360,6 @@ describe("WorkflowEngine", () => {
     );
   });
 
-  it("同一工作空间的 EX 等待原会话时，Creator 可以合入，另一个 EX 重试仍需排队", async () => {
-    const { project, tasks } = await store.createProject({
-      name: "workspace", repositoryPath: "/workspace", defaultBranch: "main",
-      productDocument: "# workspace\n",
-      tasks: ["EX 监控", "Creator 设计", "EX 评论"].map(title => ({
-        title, description: title, acceptanceCriteria: [],
-      })),
-    });
-    for (const [i, task] of tasks.entries()) {
-      const repo = i === 1 ? "/workspace/apps/creator" : "/workspace/apps/ex";
-      const work = createTaskReportActivity({
-        activityId: "work_" + task.id, action: "work", projectId: project.id,
-        repositoryPath: repo, occurredAt: now.toISOString(),
-        report: {
-          taskId: task.id, attemptId: "attempt_" + task.id, reportOpportunityId: "report_" + task.id,
-          outcome: "completed", summary: task.title, workspacePath: repo + "/.worktrees/" + task.id,
-          candidateCommit: "candidate_" + task.id,
-        },
-      });
-      await store.appendEvent({
-        schemaVersion: 1, eventId: "event_" + task.id, type: "task.activity_recorded",
-        projectId: project.id, taskId: task.id, occurredAt: now.toISOString(), data: { activity: work },
-      });
-      await store.saveTask(project.id, {
-        ...task, workActivityId: work.id, status: "integrating", requestedAction: "integrate",
-      });
-    }
-    taskDispatcher.conversationActive = true;
-    await workflow.reconcile();
-    const [ex, creator, other] = (await store.getProject(project.id))!.tasks;
-    expect(ex!.currentExecution?.status).toBe("pending");
-    expect(creator!.currentExecution?.status).toBe("pending");
-    expect(other!.currentExecution).toBeUndefined();
-    await workflow.updateRuntimeSettings({ maxConcurrentTasks: 3, models });
-    await expect(workflow.retryTask(other!.id)).rejects.toThrow(/合入其他任务/);
-    taskDispatcher.conversationActive = false;
-    await workflow.submitReport({
-      taskId: ex!.id, attemptId: ex!.currentExecution!.attemptId,
-      reportOpportunityId: ex!.currentExecution!.reportOpportunityId,
-      outcome: "completed", summary: "EX 已合入", mergedCommit: "ex-merged",
-    });
-    expect((await store.findTask(other!.id))!.task.currentExecution?.status).toBe("running");
-    expect((await store.findTask(creator!.id))!.task.currentExecution?.attemptId).toBe(creator!.currentExecution!.attemptId);
-  });
-
-  it("uses one integration lease per repository", async () => {
-    const created = await store.createProject({
-      name: "Tiny Game",
-      repositoryPath: "/workspace/game",
-      defaultBranch: "main",
-      productDocument: "# Tiny Game\n",
-      tasks: [
-        { title: "One", description: "One", acceptanceCriteria: [] },
-        { title: "Two", description: "Two", acceptanceCriteria: [] },
-      ],
-    });
-    for (const current of created.tasks) {
-      const reviewable = await bindNoCodeWork(
-        store,
-        created.project.id,
-        current,
-        `activity_${current.id}`,
-      );
-      const integrating: Task = {
-        ...reviewable,
-        status: "integrating",
-        requestedAction: "integrate",
-      };
-      await store.saveTask(created.project.id, integrating);
-    }
-
-    await workflow.reconcile();
-
-    expect(taskDispatcher.started).toHaveLength(1);
-    expect(taskDispatcher.started[0]?.task.currentExecution?.action).toBe("integrate");
-  });
-
-  it("keeps the integration lease while the integrating task waits for input", async () => {
-    const created = await store.createProject({
-      name: "Tiny Game",
-      repositoryPath: "/workspace/game",
-      defaultBranch: "main",
-      productDocument: "# Tiny Game\n",
-      tasks: [
-        { title: "One", description: "One", acceptanceCriteria: [] },
-        { title: "Two", description: "Two", acceptanceCriteria: [] },
-      ],
-    });
-    const firstReviewable = await bindNoCodeWork(
-      store,
-      created.project.id,
-      created.tasks[0]!,
-      "activity_input_work",
-    );
-    const secondReviewable = await bindNoCodeWork(
-      store,
-      created.project.id,
-      created.tasks[1]!,
-      "activity_next_work",
-    );
-    await store.saveTask(created.project.id, {
-      ...firstReviewable,
-      status: "waiting_for_input",
-      requestedAction: "integrate",
-      currentExecution: {
-        attemptId: "integrate_1",
-        reportOpportunityId: "report_opportunity_integrate_1",
-        action: "integrate",
-        workActivityId: "activity_input_work",
-        status: "waiting_for_input",
-        startedAt: "2026-08-03T00:00:00.000Z",
-        modelRouting: testModelRouting(),
-      },
-    });
-    await store.saveTask(created.project.id, {
-      ...secondReviewable,
-      status: "integrating",
-      requestedAction: "integrate",
-    });
-
-    await workflow.reconcile();
-
-    expect(taskDispatcher.started).toHaveLength(0);
-  });
-
-  it("releases the integration lease while an integrating task waits for resume", async () => {
-    const created = await store.createProject({
-      name: "Tiny Game",
-      repositoryPath: "/workspace/game",
-      defaultBranch: "main",
-      productDocument: "# Tiny Game\n",
-      tasks: [
-        { title: "One", description: "One", acceptanceCriteria: [] },
-        { title: "Two", description: "Two", acceptanceCriteria: [] },
-      ],
-    });
-    const waitingReviewable = await bindNoCodeWork(
-      store,
-      created.project.id,
-      created.tasks[0]!,
-      "activity_waiting_work",
-    );
-    const nextReviewable = await bindNoCodeWork(
-      store,
-      created.project.id,
-      created.tasks[1]!,
-      "activity_ready_work",
-    );
-    await store.saveTask(created.project.id, {
-      ...waitingReviewable,
-      status: "blocked",
-      requestedAction: "integrate",
-      currentExecution: {
-        attemptId: "integrate_waiting",
-        reportOpportunityId: "report_opportunity_integrate_waiting",
-        action: "integrate",
-        workActivityId: "activity_waiting_work",
-        status: "waiting_for_resume",
-        startedAt: "2026-08-03T00:00:00.000Z",
-        threadId: "thread_waiting",
-        modelRouting: testModelRouting(),
-        scheduledResume: {
-          reason: "Wait for a deployment",
-          resumeAt: "2026-08-03T01:00:00.000Z",
-          resumePrompt: "Check the deployment and continue.",
-        },
-      },
-    });
-    await store.saveTask(created.project.id, {
-      ...nextReviewable,
-      status: "integrating",
-      requestedAction: "integrate",
-    });
-
-    await workflow.reconcile();
-
-    expect(taskDispatcher.started).toHaveLength(1);
-    expect(taskDispatcher.started[0]?.task.id).toBe(created.tasks[1]!.id);
-  });
-
   it("resumes multiple due waits by deadline within available capacity", async () => {
     const created = await store.createProject({
       name: "Tiny Game",
@@ -4630,7 +4413,7 @@ describe("WorkflowEngine", () => {
       taskIds: [taskId],
     });
     await finishTaskExecution(taskId, {
-      outcome: "completed",
+      outcome: "needs_review",
       summary: "Implemented",
       workspacePath: "/workspace/game/.worktrees/task",
       candidateCommit: "candidate_1",
@@ -4671,10 +4454,10 @@ describe("WorkflowEngine", () => {
   describe("user task cancellation", () => {
     const cancellation = { cancelledBy: "user" as const, decisionBasis: "user_confirmed" as const, reason: "用户在任务详情中取消任务" };
 
-    it.each(["work", "review", "integrate"] as const)("rejects an active %s turn without interrupting it", async action => {
+    it.each(["work", "review"] as const)("rejects an active %s turn without interrupting it", async action => {
       const created = await registerProject(1);
       const task = action === "work" ? created.tasks[0]! : await bindNoCodeWork(store, created.project.id, created.tasks[0]!, "work-result");
-      const status = action === "work" ? "working" : action === "review" ? "reviewing" : "integrating";
+      const status = action === "work" ? "working" : "reviewing";
       await store.saveTask(created.project.id, { ...task, status, currentExecution: {
         attemptId: "busy", reportOpportunityId: "op", action, status: "running", threadId: "busy-thread", turnId: "busy-turn", startedAt: now.toISOString(), modelRouting: testModelRouting(),
         ...(task.workActivityId ? { workActivityId: task.workActivityId } : {}),

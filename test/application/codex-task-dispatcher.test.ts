@@ -241,7 +241,7 @@ describe("CodexTaskDispatcher", () => {
     ]);
   });
 
-  it("keeps review, follow-up work, and integration conversations attached to the project", async () => {
+  it("keeps review and follow-up work attached to the project", async () => {
     const gateway = new RecordingGateway();
     const dispatcher = createDispatcher(gateway);
     const reviewing = task({
@@ -267,27 +267,12 @@ describe("CodexTaskDispatcher", () => {
         modelRouting: modelRouting(),
       },
     });
-    const integrating = task({
-      status: "integrating",
-      requestedAction: "integrate",
-      currentExecution: {
-        attemptId: "integrate_1",
-        reportOpportunityId: "report_opportunity_integrate_1",
-        action: "integrate",
-        status: "pending",
-        startedAt: timestamp,
-        modelRouting: modelRouting(),
-      },
-    });
 
     await dispatcher.attachConversation(
       request(reviewing, { workThreadId: "development_thread" }),
     );
     await dispatcher.attachConversation(
       request(followUpWork, { workThreadId: "development_thread" }),
-    );
-    await dispatcher.attachConversation(
-      request(integrating, { workThreadId: "development_thread" }),
     );
 
     expect(gateway.calls).toEqual([
@@ -297,10 +282,6 @@ describe("CodexTaskDispatcher", () => {
           project.repositoryPath,
           "[review] Playable loop",
         ],
-      },
-      {
-        method: "resumeThread",
-        args: ["development_thread", project.repositoryPath],
       },
       {
         method: "resumeThread",

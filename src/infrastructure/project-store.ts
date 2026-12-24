@@ -28,6 +28,7 @@ import {
   productDocumentDigest,
 } from "../domain/product-facts.js";
 import { initializeStateDirectory } from "./state-schema.js";
+import { upgradeTaskSnapshot } from "./state-v5-upgrade.js";
 import { readTaskDocument } from "./task-document.js";
 import {
   assertCurrentMilestone,
@@ -109,7 +110,7 @@ export class ProjectStore {
       ...(task.replyTarget ? { replyTarget: task.replyTarget } : {}),
       order: task.order ?? index + 1,
       status: "backlog",
-      requestedAction: task.source?.kind === "inspection" ? "investigate" : null,
+      requestedAction: task.source?.kind === "inspection" ? "work" : null,
       createdAt: now,
       updatedAt: now,
     }));
@@ -184,11 +185,7 @@ export class ProjectStore {
       const tasks = await Promise.all(
         taskFiles
           .filter((file) => file.endsWith(".json"))
-          .map(async (file) =>
-            assertCurrentTask(
-              await this.readJson<Task>(join(this.tasksDirectory(projectId), file)),
-            ),
-          ),
+          .map(file => this.readTask(join(this.tasksDirectory(projectId), file))),
       );
       tasks.sort((left, right) => left.order - right.order);
       const milestones = await this.listMilestones(projectId);
@@ -216,11 +213,26 @@ export class ProjectStore {
     return this.index.has(projectId);
   }
 
+  private async readTask(path: string): Promise<Task> {
+    const task = assertCurrentTask(await this.readJson<Task>(path));
+    const execution = task.currentExecution;
+    // 旧巡检在计划等待时可能仍指向已提交的 blocked 回执。原会话提前接手时沿用同一新机会。
+    if (task.source?.kind === "inspection" && execution?.action === "work" &&
+        execution.status === "waiting_for_resume" && execution.scheduledResume) {
+      const previous = this.histories.get(task.projectId)?.taskActivities(task.id).find(activity =>
+        activity.id === execution.submittedActivityId && activity.type === "blocked" &&
+        activity.attemptId === execution.attemptId && activity.reportOpportunityId === execution.reportOpportunityId,
+      );
+      if (previous) execution.reportOpportunityId = `report_opportunity_resume_${previous.id}`;
+    }
+    return task;
+  }
+
   async findTask(taskId: string): Promise<{ project: Project; task: Task } | null> {
     await this.initialize();
     const project = this.index.owner("tasks", taskId);
     if (!project) return null;
-    const task = assertCurrentTask(await this.readJson<Task>(this.taskPath(project.id, taskId)));
+    const task = await this.readTask(this.taskPath(project.id, taskId));
     return { project, task };
   }
 
@@ -299,7 +311,7 @@ export class ProjectStore {
       ...(input.replyTarget ? { replyTarget: input.replyTarget } : {}),
       order: input.order ?? firstOrder + index,
       status: "backlog",
-      requestedAction: input.source?.kind === "inspection" ? "investigate" : null,
+      requestedAction: input.source?.kind === "inspection" ? "work" : null,
       createdAt: now,
       updatedAt: now,
     }));
@@ -447,14 +459,9 @@ export class ProjectStore {
     );
   }
 
-  /** 只读取待合入任务和当前绑定的工作记录，避免为看板打开其他项目的所有任务。 */
-  async listIntegrations() {
+  async latestTaskActivity(projectId: string, taskId: string): Promise<TaskActivity | undefined> {
     await this.initialize();
-    return this.index.integrations().map(({ task, projectPath }) => ({
-      task,
-      repositoryPath: this.histories.get(task.projectId)?.workRepository(task)
-        ?? task.origin?.repositoryPath ?? projectPath,
-    }));
+    return this.histories.get(projectId)?.latestTaskActivity(taskId);
   }
 
   async readInspection(projectId: string, date?: string) {
@@ -606,7 +613,7 @@ export class ProjectStore {
         milestones.set(milestone.id, milestone);
       }
       if (event.state?.task) {
-        const task = assertCurrentTask(event.state.task);
+        const task = event.state.task;
         tasks.set(task.id, task);
       }
     }
@@ -626,7 +633,7 @@ export class ProjectStore {
     for (const task of tasks.values()) {
       const path = this.taskPath(projectId, task.id);
       if (!(await this.hasNewerSnapshot(path, task))) {
-        await this.atomicWriteJson(path, task);
+        await this.atomicWriteJson(path, upgradeTaskSnapshot(task));
       }
     }
   }

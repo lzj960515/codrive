@@ -18,20 +18,15 @@ describe("task activities", () => {
     outcome: TaskReport["outcome"];
     type: TaskActivityType;
   }>([
-    {
-      action: "integrate",
-      outcome: "work_required",
-      type: "integration_work_required",
-    },
-    { action: "work", outcome: "completed", type: "work_completed" },
+    { action: "work", outcome: "no_action", type: "no_action" },
+    { action: "work", outcome: "needs_review", type: "work_completed" },
+    { action: "work", outcome: "completed", type: "integration_completed" },
     { action: "review", outcome: "approved", type: "review_approved" },
     {
       action: "review",
       outcome: "changes_requested",
       type: "review_changes_requested",
     },
-    { action: "integrate", outcome: "needs_review", type: "work_completed" },
-    { action: "integrate", outcome: "completed", type: "integration_completed" },
     { action: "work", outcome: "needs_input", type: "decision_requested" },
     { action: "review", outcome: "blocked", type: "blocked" },
   ])("maps $action/$outcome to $type", ({ action, outcome, type }) => {
@@ -143,7 +138,7 @@ describe("task activities", () => {
         "activity_rework_1_completed",
       ),
       createActivity(
-        "integrate",
+        "work",
         {
           taskId,
           attemptId: "integrate_1",
@@ -230,13 +225,6 @@ function reportFor(outcome: TaskReport["outcome"]): TaskReport {
     reportOpportunityId: "report_opportunity_1",
     outcome,
     summary: "Stage result",
-    ...(outcome === "completed"
-      ? {
-          workspacePath: "/workspace/.worktrees/task_1",
-          candidateCommit: "candidate_1",
-          mergedCommit: "merged_1",
-        }
-      : {}),
     ...(outcome === "approved" ? { reviewedMainCommit: "main_1" } : {}),
     ...(outcome === "changes_requested" ? { findings: ["Fix the issue"] } : {}),
     ...(outcome === "needs_review" ? { candidateCommit: "candidate_2" } : {}),

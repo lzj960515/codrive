@@ -1,5 +1,5 @@
 import type { MilestoneActivity } from "../../domain/milestone.js";
-import type { ProjectSnapshot, Task } from "../../domain/types.js";
+import type { ProjectSnapshot, TaskActivity } from "../../domain/types.js";
 import {
   hasProductFacts,
   productDocumentDigest,
@@ -9,10 +9,10 @@ import { createBoardView } from "./board-view.js";
 export function createProjectDetailView(
   snapshot: ProjectSnapshot,
   productDocument: string,
-  waits: ReadonlyMap<string, Task> = new Map(),
   milestoneActivities: ReadonlyMap<string, MilestoneActivity[]> = new Map(),
+  progress: ReadonlyMap<string, TaskActivity | undefined> = new Map(),
 ) {
-  const board = createBoardView([snapshot], waits, milestoneActivities)[0]!;
+  const board = createBoardView([snapshot], milestoneActivities, progress)[0]!;
   const { project } = snapshot;
   const { attention, ...projectView } = board.project;
   const tasksById = new Map(snapshot.tasks.map((task) => [task.id, task]));

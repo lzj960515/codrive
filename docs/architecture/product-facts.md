@@ -56,10 +56,11 @@ A task-only clarification requires the accepted `PROJECT.md` digest to remain cu
 
 Registration is the only operation that carries a complete `productDocument`, because the project has no Codrive-owned `PROJECT.md` yet. Codrive writes the initial file and creates product-facts revision 1.
 
-State schema v5 is the current persisted contract. It adds milestone snapshots and typed activities, optional task membership, and persistent planning conversations while retaining task delivery bindings. It keeps board-visible task status, the next `work | review | integrate` action, and execution runtime state as separate layers. Every review and integration execution is bound to the exact `work_completed` activity it evaluates, while an optional Git candidate remains evidence on that immutable activity instead of task state.
+第六版保留产品、里程碑和任务标识。任务只调度主会话 `work` 和独立审查 `review`。送审结果的候选证据保存在不可变活动中，当前审查绑定对应活动，主会话沿用任务上的绑定核对审查结论和交付结果。
 
-Before normal service startup, Codrive holds the state lock, backs up older supported state, converts snapshots and embedded recovery events, and validates the converted tree before switching the schema marker. The upgrade chain converts published v2/v3 state through its existing migrations and then v4 to v5. Existing tasks keep their identity, lifecycle, conversations, and exact work-activity bindings; milestone membership is not guessed. Prior temporary selection executions are closed as interrupted, their stale result is cleared, and planning is made pending for a visible persistent conversation.
+正常启动前先取得状态锁，按版本逐级备份和转换。第五版升级时，备份位于 `backups/state-v5`。只转换未结束的旧调查和合入任务，保留对话、待决定问题、工作证据和恢复时间。已结束任务和事件文件保持原样。使用旧事件重建丢失的任务快照时执行相同转换。
 
-App Server and Recovery start only after state conversion and current managed-resource validation. Normal runtime consumes only v5; legacy API or data-shape branches are confined to migration rather than normal reads. Failed validation preserves the backup and keeps normal service execution stopped. Restoring an old binary requires stopping the service and restoring the matching complete backup.
+数据转换与托管资源校验通过后，才启动 App Server 和恢复调度。若需回退，需停止服务并恢复匹配的旧版本和完整备份，先保留升级后的新进展。
+
 
 Startup compares every accepted digest with its local file. A changed or empty document is exposed as `modified`; any active project-selection execution is marked interrupted before recovery. The editor must make the file non-empty and send the normal lightweight notification. Notifications for unchanged content are rejected.

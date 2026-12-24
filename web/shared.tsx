@@ -39,20 +39,17 @@ const statusLabels: Record<string, string> = {
   selecting_tasks: "安排任务中",
   idle: "当前无待办",
   archived: "已归档",
-  waiting_for_input: "等待决定",
+  waiting_for_input: "待你决定",
   waiting_for_resume: "计划等待",
-  blocked: "已阻塞",
+  blocked: "执行受阻",
   cancelled: "已取消",
-  backlog: "待安排",
+  backlog: "待开始",
   working: "工作中",
-  investigating: "调查中",
   investigate: "调查",
   no_action: "无需处理",
   repair_authorized: "已同意修复",
   reviewing: "审查中",
-  integrating: "合入中",
   done: "已完成",
-  waiting_for_integration: "等待合入",
   waiting_for_conversation: "等待会话接通",
   queued_reply: "回复已排队",
   running: "自动推进",
@@ -85,11 +82,11 @@ const statusLabels: Record<string, string> = {
   outdated: "待同步",
   current: "已对齐",
   conflict: "存在冲突",
-  work_completed: "工作完成",
+  work_completed: "已送审",
   integration_work_required: "合入后继续工作",
   review_approved: "审查通过",
   review_changes_requested: "审查退回",
-  integration_completed: "合入完成",
+  integration_completed: "已完成",
   decision_requested: "请求决定",
   scheduled_resume_started: "计划恢复",
   scheduled_resume_rescheduled: "重新安排恢复",
@@ -212,12 +209,12 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
   );
 });
 
-export function QueuedReply({ message, wait }: { message: string; wait?: string | undefined }) {
+export function QueuedReply({ message }: { message: string }) {
   return (
     <div className="queued-reply" role="status">
       <strong><Clock3 size={16} />回复已排队</strong>
       <div>{message}</div>
-      <small>{wait || "有空位且原会话空闲时会自动发送，无需再次点击。"}</small>
+      <small>有空位且原会话空闲时会自动发送，无需再次点击。</small>
     </div>
   );
 }

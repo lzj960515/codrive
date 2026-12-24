@@ -11,7 +11,6 @@ import {
   TestRepositoryPathResolver,
   testModels,
 } from "../support/recording-executors.js";
-import { taskHoldsIntegrationLease } from "../../src/application/integration-lease.js";
 import type { TaskReport } from "../../src/domain/types.js";
 import type { MilestoneReport } from "../../src/domain/milestone.js";
 
@@ -202,12 +201,9 @@ describe("Milestone workflow", () => {
     const env = await planTwoTasks();
     const initial = assessmentCount(env);
     const outcomes: TaskReport["outcome"][] = [
-      "completed",
+      "needs_review",
       "changes_requested",
-      "completed",
-      "approved",
-      "work_required",
-      "completed",
+      "needs_review",
       "approved",
       "completed",
     ];
@@ -223,7 +219,7 @@ describe("Milestone workflow", () => {
       expect(assessmentCount(env)).toBe(initial);
     }
     expect((await env.store.findTask(env.first.id))!.task.status).toBe("done");
-    for (const outcome of ["completed", "approved"] as const) {
+    for (const outcome of ["needs_review", "approved"] as const) {
       await reportTask(env, env.second.id, outcome);
       expect(assessmentCount(env)).toBe(initial);
     }
@@ -246,7 +242,7 @@ describe("Milestone workflow", () => {
     async (status) => {
       const env = await planTwoTasks(true);
       const initial = assessmentCount(env);
-      await reportTask(env, env.first.id, "completed");
+      await reportTask(env, env.first.id, "needs_review");
       expect(assessmentCount(env)).toBe(initial);
       await reportTask(env, env.first.id, "approved");
       expect(assessmentCount(env)).toBe(initial);
@@ -289,7 +285,7 @@ describe("Milestone workflow", () => {
     await finishAssessment(env);
     await selectTasks(env, [env.second.id]);
     const initial = assessmentCount(env);
-    for (const outcome of ["completed", "approved", "completed"] as const)
+    for (const outcome of ["needs_review", "approved", "completed"] as const)
       await reportTask(env, env.first.id, outcome);
     expect(assessmentCount(env)).toBe(initial);
   });
@@ -330,7 +326,7 @@ describe("Milestone workflow", () => {
     await env.workflow.controlProject(env.projectId, "replan");
     const report = await reportFor(env);
     const initial = assessmentCount(env);
-    for (const outcome of ["completed", "approved", "completed"] as const)
+    for (const outcome of ["needs_review", "approved", "completed"] as const)
       await reportTask(env, env.first.id, outcome);
     expect(assessmentCount(env)).toBe(initial);
     expect(
@@ -583,7 +579,7 @@ describe("Milestone workflow", () => {
       ),
     ).rejects.toThrow("completion");
   });
-  it("releases an interrupted integration lease so its prerequisite can finish, then resumes the original attempt", async () => {
+  it("审查通过后发现前置依赖时暂停主会话，前置任务完成后恢复原执行", async () => {
     const env = await setup();
     await env.workflow.submitMilestoneReport(
       await reportFor(env, {
@@ -610,13 +606,13 @@ describe("Milestone workflow", () => {
     const deletion = initial.find((task) => task.title.startsWith("Delete"))!;
     const migration = initial.find((task) => task.title.startsWith("Migrate"))!;
     await selectTasks(env, [deletion.id, migration.id]);
-    await reportTask(env, deletion.id, "completed");
+    await reportTask(env, deletion.id, "needs_review");
     await reportTask(env, deletion.id, "approved");
-    const integrating = (await env.store.findTask(deletion.id))!.task;
-    expect(taskHoldsIntegrationLease(integrating)).toBe(true);
+    const approved = (await env.store.findTask(deletion.id))!.task;
+    expect(approved.currentExecution?.action).toBe("work");
     await env.workflow.reportDiscovery({
       taskId: deletion.id,
-      attemptId: integrating.currentExecution!.attemptId,
+      attemptId: approved.currentExecution!.attemptId,
       requestId: "remaining-consumer",
       summary: "Consumer still reads the source",
       evidence: ["Consumer reads old source"],
@@ -643,23 +639,21 @@ describe("Milestone workflow", () => {
     expect(
       env.tasks.interrupted.some((request) => request.task.id === deletion.id),
     ).toBe(true);
-    const execution = integrating.currentExecution!;
+    const execution = approved.currentExecution!;
     await env.workflow.resumeTaskAfterInterruption({
       projectId: env.projectId,
       taskId: deletion.id,
-      action: "integrate",
+      action: "work",
       attemptId: execution.attemptId,
       threadId: execution.threadId!,
       turnId: execution.turnId!,
       executionStatus: execution.status,
     });
-    expect(
-      taskHoldsIntegrationLease((await env.store.findTask(deletion.id))!.task),
-    ).toBe(false);
+    expect((await env.store.findTask(deletion.id))!.task.currentExecution?.status).toBe("interrupted");
     await expect(env.workflow.retryTask(deletion.id)).rejects.toThrow(
       "milestone decision or prerequisite",
     );
-    await reportTask(env, migration.id, "completed");
+    await reportTask(env, migration.id, "needs_review");
     await reportTask(env, migration.id, "approved");
     await reportTask(env, migration.id, "completed");
     const context = await env.workflow.milestoneContext(env.milestoneId);
@@ -681,7 +675,7 @@ describe("Milestone workflow", () => {
     const resumed = (await env.store.findTask(deletion.id))!.task;
     expect(resumed.currentExecution?.attemptId).toBe(execution.attemptId);
     expect(resumed.currentExecution?.status).toBe("running");
-    expect(taskHoldsIntegrationLease(resumed)).toBe(true);
+    expect(resumed.currentExecution?.threadId).toBe(execution.threadId);
   });
 
   it("rejects a dependency cycle instead of leaving both tasks waiting forever", async () => {

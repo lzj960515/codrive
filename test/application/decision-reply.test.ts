@@ -12,7 +12,7 @@ import {
   testModels,
 } from "../support/recording-executors.js";
 
-async function setup(scope: "task" | "project" | "milestone", taskAction: "work" | "integrate" = "work") {
+async function setup(scope: "task" | "project" | "milestone", reviewed = false) {
   const store = new ProjectStore(
     await mkdtemp(join(tmpdir(), "codrive-decision-")),
   );
@@ -106,8 +106,8 @@ async function setup(scope: "task" | "project" | "milestone", taskAction: "work"
       execution: (await store.getProject(snapshot.project.id))!.project
         .currentExecution!,
     };
-  if (taskAction === "integrate") {
-    for (const outcome of ["completed", "approved"] as const) {
+  if (reviewed) {
+    for (const outcome of ["needs_review", "approved"] as const) {
       const working = (await store.findTask(snapshot.tasks[0]!.id))!.task;
       const execution = working.currentExecution!;
       await workflow.submitReport({
@@ -155,32 +155,21 @@ async function current(
 }
 
 describe("replying to the current decision", () => {
-  it("continues integration after confirmation while retaining its own repository lease", async () => {
-    const env = await setup("task", "integrate");
+  it("审查后的答复交回原主会话，保留本次送审凭证", async () => {
+    const env = await setup("task", true);
     const before = (await env.store.findTask(env.id))!.task;
-    expect(before.currentExecution!.action).toBe("integrate");
+    expect(before.currentExecution!.action).toBe("work");
+    expect(before.workActivityId).toBeTruthy();
     await env.workflow.replyToDecision({
       scope: "task", id: env.id, reportOpportunityId: env.execution.reportOpportunityId,
       message: "预览已确认，合入并发布。",
     });
     const after = (await env.store.findTask(env.id))!.task;
-    expect(after).toMatchObject({ status: "integrating", currentExecution: {
-      action: "integrate", status: "running", threadId: before.currentExecution!.threadId,
-    } });
+    expect(after).toMatchObject({
+      status: "working", workActivityId: before.workActivityId,
+      currentExecution: { action: "work", status: "running", threadId: before.currentExecution!.threadId },
+    });
     expect(after.currentExecution!.reportOpportunityId).not.toBe(env.execution.reportOpportunityId);
-  });
-
-  it("preserves an integration question when another task holds the same repository lease", async () => {
-    const env = await setup("task", "integrate");
-    const before = (await env.store.findTask(env.id))!.task;
-    await env.store.saveTask(env.projectId, { ...before, id: "competing_integration", status: "integrating", currentExecution: {
-      ...before.currentExecution!, status: "running", attemptId: "competing_attempt", threadId: "competing_thread",
-    } });
-    await expect(env.workflow.replyToDecision({
-      scope: "task", id: env.id, reportOpportunityId: env.execution.reportOpportunityId,
-      message: "预览已确认，合入并发布。",
-    })).rejects.toThrow("仓库当前正在合入其他任务");
-    expect((await env.store.findTask(env.id))!.task).toEqual(before);
   });
 
   it.each(["task", "project", "milestone"] as const)(
@@ -256,13 +245,33 @@ describe("replying to the current decision", () => {
     },
   );
 
-  it.each(["task", "project", "milestone"] as const)(
+  it.each(["busy", "locked"] as const)("普通工作的原会话 %s 时保存回复，空闲后自动原样发送", async (state) => {
+    const env = await setup("task");
+    const message = "先看预览，不要合入。";
+    const send = vi.spyOn(env.tasks, "replyToDecision");
+    if (state === "busy") env.tasks.conversationActive = true;
+    else env.tasks.beforeResumeThread = async (_, id) => { throw new Error(`thread ${id} already has an active writer`); };
+    await env.workflow.execute({
+      type: "decision.reply",
+      payload: { scope: "task", id: env.id, reportOpportunityId: env.execution.reportOpportunityId, message },
+    });
+    expect((await current(env, "task")).currentExecution).toMatchObject({
+      status: "queued_reply", threadId: env.execution.threadId, queuedReply: { message },
+    });
+    expect(send).not.toHaveBeenCalled();
+    env.tasks.conversationActive = false;
+    delete env.tasks.beforeResumeThread;
+    await env.workflow.reconcile();
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.anything(), env.execution.threadId, message);
+    expect((await current(env, "task")).currentExecution?.status).toBe("running");
+  });
+
+  it.each(["project", "milestone"] as const)(
     "preserves the %s question while its conversation has another active turn",
     async (scope) => {
       const env = await setup(scope);
       const before = await current(env, scope);
-      if (scope === "task") env.tasks.conversationActive = true;
-      else Object.assign(env.planner, { isThreadActive: async () => true });
+      Object.assign(env.planner, { isThreadActive: async () => true });
       await expect(
         env.workflow.execute({
           type: "decision.reply",
@@ -464,19 +473,14 @@ describe("replying to the current decision", () => {
     },
   );
 
-  it.each(["task", "project", "milestone"] as const)(
+  it.each(["project", "milestone"] as const)(
     "preserves the original %s decision when the conversation is locked",
     async (scope) => {
       const env = await setup(scope);
       const before = await current(env, scope);
-      if (scope === "task")
-        env.tasks.beforeResumeThread = async () => {
-          throw new Error("Thread thread-id already has an active writer");
-        };
-      else
-        env.planner.beforeStartTurn = async () => {
-          throw new Error("Thread thread-id already has an active writer");
-        };
+      env.planner.beforeStartTurn = async () => {
+        throw new Error("Thread thread-id already has an active writer");
+      };
       await expect(
         env.workflow.execute({
           type: "decision.reply",

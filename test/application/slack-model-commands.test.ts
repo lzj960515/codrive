@@ -121,7 +121,7 @@ describe("Slack 模型命令", () => {
     const before = (await projects.findTask(taskId))!.task.currentExecution!;
     await commands.select(owner, "available-new-model");
     expect((await projects.findTask(taskId))!.task.currentExecution).toEqual(before);
-    await workflow.submitReport({ taskId, attemptId: before.attemptId, reportOpportunityId: before.reportOpportunityId, outcome: "completed", summary: "外部结果验证完成" });
+    await workflow.submitReport({ taskId, attemptId: before.attemptId, reportOpportunityId: before.reportOpportunityId, outcome: "needs_review", summary: "外部结果验证完成，请独立审查" });
     await workflow.completeTurn(taskId, before.attemptId, before.turnId!);
     expect((await projects.findTask(taskId))!.task.currentExecution!.modelRouting.model).toBe("available-new-model");
     expect(dispatcher.started.at(-1)?.model).toBe("available-new-model");

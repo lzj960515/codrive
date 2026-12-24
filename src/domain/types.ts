@@ -197,6 +197,7 @@ export type TaskStatus =
   | "done"
   | "cancelled";
 
+/** investigate 和 integrate 仅用于读取旧事件与已结束任务。 */
 export type TaskAction = "investigate" | "work" | "review" | "integrate";
 
 export type ExecutionStatus =
@@ -484,13 +485,6 @@ export type CodriveCommand =
       payload:
         | { taskId: string; action: "retry" }
         | { taskId: string; action: "continue" }
-        | {
-            taskId: string;
-            action: "resume_integration";
-            attemptId: string;
-            reportOpportunityId: string;
-            threadId: string;
-          }
         | { taskId: string; action: "reschedule"; resumeAt: string }
         | {
             taskId: string;

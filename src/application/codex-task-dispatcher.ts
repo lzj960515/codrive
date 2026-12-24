@@ -104,7 +104,7 @@ export class CodexTaskDispatcher implements TaskDispatcher {
     return this.startWhenConversationIsIdle(
       threadId,
       conversationDirectory(request),
-      `${this.taskPrompt(request)}。用户对当前问题的回复：\n\n${message}`,
+      `${this.taskPrompt(request)}\n\n用户对当前问题的回复：\n\n${message}`,
       request.task.currentExecution!.modelRouting.model,
       request.task.currentExecution!.modelRouting.reasoningEffort,
     );
@@ -125,8 +125,8 @@ export class CodexTaskDispatcher implements TaskDispatcher {
       ? `请使用 $codrive-task 重新读取任务 ${request.task.id} 的当前上下文并继续原阶段`
       : `请使用 $codrive-task 处理任务 ${request.task.id} 的当前阶段`;
     if (usesInspectionConversation(request.task)) {
-      return instruction + "。本轮由 Codrive 接收巡检对话。需要用户决定时，直接在最终答复中跟用户讲清楚并提问，不要调用 report 提交这份提问，也不用写按钮选项。" +
-        "请像用户已经追问「没懂，能举个例子吗」那样解释。其他阶段结果仍按技能汇报。";
+      return instruction + "。本轮由 Codrive 接收巡检对话。主会话先只读调查，用户明确同意后再修复。代码送独立审查，审查通过后在原会话按授权直接推进。合入和发布分别核实用户同意的范围。需要用户决定时，直接在最终答复中跟用户讲清楚并提问，不要调用 report 提交这份提问，也不用写按钮选项。" +
+        "请像用户已经追问「没懂，能举个例子吗」那样解释。送审和完成时按技能汇报，普通进度无需登记。";
     }
     const codeReviewAvailable =
       isReviewConversation(request) &&
